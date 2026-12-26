@@ -32,6 +32,7 @@ import {
 import { mapWeatherCode, wttrCodeToWmoCode } from '../../services/weatherService';
 import { classifyWeatherFx } from '../../components/WeatherFxOverlay';
 import { updateFriendTrails } from '../trails';
+import { resamplePolyline } from '../trailRenderer';
 import { findNearbyLandmarks, MAP_LANDMARKS, renderLandmarkSvg } from '../landmarks';
 import { addVisitedPoint, computeFogStats, coordToCellKey } from '../../services/fogOfWar';
 import { CITY_PRESETS } from '../../services/simulation';
@@ -736,13 +737,31 @@ describe('weather code normalization & motion trails', () => {
       2000,
     );
     expect(trails.f1).toHaveLength(2);
-    // Stopped beyond 12s clears trail
+    // City switch / teleport > 1500m resets trail cleanly
+    trails = updateFriendTrails(
+      trails,
+      [{ ...base, coord: { lat: 22.5431, lng: 114.0579 } }],
+      3000,
+    );
+    expect(trails.f1).toHaveLength(1);
+    // Stopped beyond 6s clears trail
     trails = updateFriendTrails(
       trails,
       [{ ...base, speedKmh: 0, coord: { lat: 31.2305, lng: 121.47 } }],
       20_000,
     );
     expect(trails.f1).toBeUndefined();
+  });
+
+  it('resamples polylines uniformly for Zenly breadcrumb dots', () => {
+    const line = [
+      { x: 0, y: 0 },
+      { x: 50, y: 0 },
+    ];
+    const dots = resamplePolyline(line, 10);
+    expect(dots.length).toBeGreaterThanOrEqual(5);
+    expect(dots[0]).toEqual({ x: 0, y: 0 });
+    expect(dots[dots.length - 1]).toEqual({ x: 50, y: 0 });
   });
 });
 

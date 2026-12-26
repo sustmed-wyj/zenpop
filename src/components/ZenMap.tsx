@@ -25,6 +25,7 @@ import { resolveVisibleLocation } from '../utils/privacy';
 import { escapeHtml } from '../utils/avatar';
 import { getMoodMeta } from '../utils/moods';
 import { MAP_LANDMARKS, type MapLandmark, renderLandmarkSvg } from '../utils/landmarks';
+import { drawZenlyTrails, type ProjectedTrail } from '../utils/trailRenderer';
 
 interface ZenMapProps {
   mapStyle: MapStyleId;
@@ -418,6 +419,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const fogCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const trailCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const friendMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
   const photoMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
   const wishlistMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
@@ -545,6 +547,57 @@ export const ZenMap: React.FC<ZenMapProps> = ({
       ctx.fill();
     }
     ctx.globalCompositeOperation = 'source-over';
+  };
+
+  const drawTrails = () => {
+    const map = mapRef.current;
+    const canvas = trailCanvasRef.current;
+    if (!map || !canvas) return;
+
+    const { friends: curFriends, friendTrails: trailsMap, mapStyle: style } = latestRef.current;
+    const rect = map.getContainer().getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const targetW = Math.round(rect.width * dpr);
+    const targetH = Math.round(rect.height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const projected: ProjectedTrail[] = [];
+    for (const f of curFriends) {
+      if (f.privacyMode === 'blurred' || f.privacyMode === 'frozen') continue;
+      const rawPts = trailsMap[f.id];
+      if (!rawPts || rawPts.length === 0) continue;
+
+      const pts: Array<{ x: number; y: number }> = [];
+      for (const pt of rawPts) {
+        const mp = toMapCoord({ lat: pt.lat, lng: pt.lng }, style);
+        const sp = map.project([mp.lng, mp.lat]);
+        pts.push({ x: sp.x, y: sp.y });
+      }
+      // Seamlessly anchor the trail head to the friend's exact live position
+      const headMap = toMapCoord(f.coord, style);
+      const headScreen = map.project([headMap.lng, headMap.lat]);
+      const prevPt = pts[pts.length - 1];
+      if (!prevPt || Math.hypot(headScreen.x - prevPt.x, headScreen.y - prevPt.y) > 0.5) {
+        pts.push({ x: headScreen.x, y: headScreen.y });
+      }
+      if (pts.length >= 2) {
+        projected.push({
+          points: pts,
+          colorFrom: f.colorFrom || '#6366f1',
+          colorTo: f.colorTo || '#ec4899',
+          speedKmh: f.speedKmh,
+        });
+      }
+    }
+
+    drawZenlyTrails(ctx, rect.width, rect.height, projected);
   };
 
   const syncOverlays = () => {
@@ -777,51 +830,6 @@ export const ZenMap: React.FC<ZenMapProps> = ({
         },
       });
     }
-
-    // 6. Glowing neon motion trails behind moving friends
-    const trailFeatures: GeoJSON.Feature[] = [];
-    const trailsMap = latestRef.current.friendTrails;
-    for (const f of curFriends) {
-      const pts = trailsMap[f.id];
-      if (!pts || pts.length < 2) continue;
-      const coords = pts.map((pt) => {
-        const mp = toMapCoord({ lat: pt.lat, lng: pt.lng }, style);
-        return [mp.lng, mp.lat] as [number, number];
-      });
-      trailFeatures.push({
-        type: 'Feature',
-        properties: { color: f.colorTo || '#ec4899' },
-        geometry: { type: 'LineString', coordinates: coords },
-      });
-    }
-    const hasTrailSrc = ensureSource('zen-trail-src', {
-      type: 'FeatureCollection',
-      features: trailFeatures,
-    });
-    if (!hasTrailSrc) {
-      map.addLayer({
-        id: 'zen-trail-glow',
-        type: 'line',
-        source: 'zen-trail-src',
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': ['get', 'color'],
-          'line-width': 10,
-          'line-opacity': 0.28,
-        },
-      });
-      map.addLayer({
-        id: 'zen-trail-core',
-        type: 'line',
-        source: 'zen-trail-src',
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': '#fdf4ff',
-          'line-width': 3.5,
-          'line-opacity': 0.85,
-        },
-      });
-    }
   };
 
   useEffect(() => {
@@ -853,6 +861,11 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     map.getCanvasContainer().appendChild(fogCanvas);
     fogCanvasRef.current = fogCanvas;
 
+    const trailCanvas = document.createElement('canvas');
+    trailCanvas.className = 'zen-trail-canvas';
+    map.getCanvasContainer().appendChild(trailCanvas);
+    trailCanvasRef.current = trailCanvas;
+
     const syncLandmarkZoomClass = () => {
       const wrapEl = wrapperRef.current;
       if (!wrapEl) return;
@@ -862,6 +875,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     map.on('load', () => {
       syncOverlays();
       drawFog();
+      drawTrails();
       syncLandmarkZoomClass();
       onMapReady?.();
     });
@@ -869,14 +883,22 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     map.on('styledata', () => {
       syncOverlays();
       drawFog();
+      drawTrails();
     });
 
-    map.on('move', drawFog);
+    map.on('move', () => {
+      drawFog();
+      drawTrails();
+    });
     map.on('zoom', () => {
       drawFog();
+      drawTrails();
       syncLandmarkZoomClass();
     });
-    map.on('resize', drawFog);
+    map.on('resize', () => {
+      drawFog();
+      drawTrails();
+    });
 
     map.on('click', (e) => {
       const target = e.originalEvent.target as HTMLElement | null;
@@ -913,9 +935,11 @@ export const ZenMap: React.FC<ZenMapProps> = ({
       hangoutMarkerRef.current?.remove();
       hangoutMarkerRef.current = null;
       fogCanvas.remove();
+      trailCanvas.remove();
       map.remove();
       mapRef.current = null;
       fogCanvasRef.current = null;
+      trailCanvasRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -1097,6 +1121,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     }
 
     syncOverlays();
+    drawTrails();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [friends, friendTrails, selectedFriendId, user.coord, mapStyle]);
 

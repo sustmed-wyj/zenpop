@@ -7,10 +7,10 @@ export interface TrailPoint {
   timestampMs: number;
 }
 
-const MAX_TRAIL_POINTS = 14;
-const MIN_TRAIL_STEP_M = 8;
-const MAX_TRAIL_AGE_MS = 45_000;
-const STOP_CLEAR_MS = 12_000;
+const MAX_TRAIL_POINTS = 22;
+const MIN_TRAIL_STEP_M = 6;
+const MAX_TRAIL_AGE_MS = 28_000;
+const STOP_CLEAR_MS = 6_000;
 
 /**
  * Tracks short neon motion trails behind moving friends (`speedKmh >= 1.5`).
@@ -36,7 +36,12 @@ export function updateFriendTrails(
     const moving = f.speedKmh >= 1.5;
     if (moving) {
       const last = oldPts[oldPts.length - 1];
-      if (!last || distanceMeters(last, f.coord) >= MIN_TRAIL_STEP_M) {
+      const stepDist = last ? distanceMeters(last, f.coord) : Infinity;
+      if (last && stepDist > 1500) {
+        // City switch or teleport jump: reset trail cleanly instead of drawing a cross-map streak
+        next[f.id] = [{ lat: f.coord.lat, lng: f.coord.lng, timestampMs: nowMs }];
+        changed = true;
+      } else if (!last || stepDist >= MIN_TRAIL_STEP_M) {
         const appended = [
           ...oldPts,
           { lat: f.coord.lat, lng: f.coord.lng, timestampMs: nowMs },

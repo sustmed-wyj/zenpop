@@ -34,7 +34,7 @@
   filter: saturate(1.18) contrast(1.03);
 }
 
-/* Fog canvas sits above map tiles (z=1) and below HTML markers (z=5) */
+/* Fog canvas sits above map tiles (z=1) and below trails (z=3) & HTML markers (z=5) */
 .zen-fog-canvas {
   position: absolute;
   inset: 0;
@@ -42,6 +42,15 @@
   height: 100%;
   pointer-events: none;
   z-index: 2;
+}
+
+.zen-trail-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 3;
 }
 
 .maplibregl-marker {
