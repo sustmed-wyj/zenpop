@@ -25,7 +25,7 @@ import { resolveVisibleLocation } from '../utils/privacy';
 import { escapeHtml } from '../utils/avatar';
 import { getMoodMeta } from '../utils/moods';
 import { MAP_LANDMARKS, type MapLandmark, renderLandmarkSvg } from '../utils/landmarks';
-import { drawZenlyTrails, type ProjectedTrail } from '../utils/trailRenderer';
+import { drawSelectedFriendRoute, type SelectedRoute } from '../utils/trailRenderer';
 
 interface ZenMapProps {
   mapStyle: MapStyleId;
@@ -235,6 +235,7 @@ function updateFriendMarkerDom(root: HTMLDivElement, friend: Friend, isSelected:
   if (bubble) {
     bubble.style.background = `linear-gradient(135deg, ${friend.colorFrom}, ${friend.colorTo})`;
     bubble.style.opacity = friend.isRealFriend && friend.isOnline === false ? '0.68' : '1';
+    bubble.classList.toggle('zen-avatar-moving', friend.speedKmh >= 1.5);
   }
 
   const inner = root.querySelector('.zen-avatar-inner') as HTMLDivElement | null;
@@ -554,7 +555,12 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     const canvas = trailCanvasRef.current;
     if (!map || !canvas) return;
 
-    const { friends: curFriends, friendTrails: trailsMap, mapStyle: style } = latestRef.current;
+    const {
+      friends: curFriends,
+      selectedFriendId: selId,
+      friendTrails: trailsMap,
+      mapStyle: style,
+    } = latestRef.current;
     const rect = map.getContainer().getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const targetW = Math.round(rect.width * dpr);
@@ -568,36 +574,40 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const projected: ProjectedTrail[] = [];
-    for (const f of curFriends) {
-      if (f.privacyMode === 'blurred' || f.privacyMode === 'frozen') continue;
-      const rawPts = trailsMap[f.id];
-      if (!rawPts || rawPts.length === 0) continue;
-
-      const pts: Array<{ x: number; y: number }> = [];
-      for (const pt of rawPts) {
-        const mp = toMapCoord({ lat: pt.lat, lng: pt.lng }, style);
-        const sp = map.project([mp.lng, mp.lat]);
-        pts.push({ x: sp.x, y: sp.y });
-      }
-      // Seamlessly anchor the trail head to the friend's exact live position
-      const headMap = toMapCoord(f.coord, style);
-      const headScreen = map.project([headMap.lng, headMap.lat]);
-      const prevPt = pts[pts.length - 1];
-      if (!prevPt || Math.hypot(headScreen.x - prevPt.x, headScreen.y - prevPt.y) > 0.5) {
-        pts.push({ x: headScreen.x, y: headScreen.y });
-      }
-      if (pts.length >= 2) {
-        projected.push({
-          points: pts,
-          colorFrom: f.colorFrom || '#6366f1',
-          colorTo: f.colorTo || '#ec4899',
-          speedKmh: f.speedKmh,
-        });
+    // Clean main map: only draw a single crisp route line for the SELECTED moving friend
+    let route: SelectedRoute | null = null;
+    if (selId) {
+      const f = curFriends.find((x) => x.id === selId);
+      const rawPts = f ? trailsMap[f.id] : undefined;
+      if (
+        f &&
+        f.privacyMode !== 'blurred' &&
+        f.privacyMode !== 'frozen' &&
+        rawPts &&
+        rawPts.length > 0
+      ) {
+        const pts: Array<{ x: number; y: number }> = [];
+        for (const pt of rawPts) {
+          const mp = toMapCoord({ lat: pt.lat, lng: pt.lng }, style);
+          const sp = map.project([mp.lng, mp.lat]);
+          pts.push({ x: sp.x, y: sp.y });
+        }
+        const headMap = toMapCoord(f.coord, style);
+        const headScreen = map.project([headMap.lng, headMap.lat]);
+        const prevPt = pts[pts.length - 1];
+        if (!prevPt || Math.hypot(headScreen.x - prevPt.x, headScreen.y - prevPt.y) > 0.5) {
+          pts.push({ x: headScreen.x, y: headScreen.y });
+        }
+        if (pts.length >= 2) {
+          route = {
+            points: pts,
+            color: f.colorFrom || '#6366f1',
+          };
+        }
       }
     }
 
-    drawZenlyTrails(ctx, rect.width, rect.height, projected);
+    drawSelectedFriendRoute(ctx, rect.width, rect.height, route);
   };
 
   const syncOverlays = () => {

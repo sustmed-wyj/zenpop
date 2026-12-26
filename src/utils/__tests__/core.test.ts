@@ -32,7 +32,7 @@ import {
 import { mapWeatherCode, wttrCodeToWmoCode } from '../../services/weatherService';
 import { classifyWeatherFx } from '../../components/WeatherFxOverlay';
 import { updateFriendTrails } from '../trails';
-import { resamplePolyline } from '../trailRenderer';
+import { smoothTrailPoints } from '../trailRenderer';
 import { findNearbyLandmarks, MAP_LANDMARKS, renderLandmarkSvg } from '../landmarks';
 import { addVisitedPoint, computeFogStats, coordToCellKey } from '../../services/fogOfWar';
 import { CITY_PRESETS } from '../../services/simulation';
@@ -753,15 +753,17 @@ describe('weather code normalization & motion trails', () => {
     expect(trails.f1).toBeUndefined();
   });
 
-  it('resamples polylines uniformly for Zenly breadcrumb dots', () => {
+  it('smooths screen-space route points gently without moving endpoints', () => {
     const line = [
       { x: 0, y: 0 },
-      { x: 50, y: 0 },
+      { x: 20, y: 20 },
+      { x: 40, y: 0 },
     ];
-    const dots = resamplePolyline(line, 10);
-    expect(dots.length).toBeGreaterThanOrEqual(5);
-    expect(dots[0]).toEqual({ x: 0, y: 0 });
-    expect(dots[dots.length - 1]).toEqual({ x: 50, y: 0 });
+    const smoothed = smoothTrailPoints(line);
+    expect(smoothed).toHaveLength(3);
+    expect(smoothed[0]).toEqual({ x: 0, y: 0 });
+    expect(smoothed[1]).toEqual({ x: 20, y: 10 });
+    expect(smoothed[2]).toEqual({ x: 40, y: 0 });
   });
 });
 
