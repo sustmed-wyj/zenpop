@@ -80,7 +80,13 @@ export const BottomDock: React.FC<BottomDockProps> = ({
           friends.map((f) => {
             const isSelected = f.id === selectedFriendId;
             const batteryColor =
-              f.battery <= 20 ? '#f43f5e' : f.isCharging ? '#22c55e' : '#38bdf8';
+              f.battery === null
+                ? '#64748b'
+                : f.battery <= 20
+                  ? '#f43f5e'
+                  : f.isCharging
+                    ? '#22c55e'
+                    : '#38bdf8';
 
             return (
               <button
@@ -131,13 +137,15 @@ export const BottomDock: React.FC<BottomDockProps> = ({
                     </span>
                   )}
 
-                  {/* Battery dot */}
-                  <span
-                    className="absolute -bottom-0.5 -right-0.5 rounded-full border border-slate-950 px-1 text-[8px] font-extrabold leading-tight text-white"
-                    style={{ backgroundColor: batteryColor }}
-                  >
-                    {f.battery}
-                  </span>
+                  {/* Battery dot (hidden when unavailable, e.g. iOS Safari) */}
+                  {f.battery !== null && (
+                    <span
+                      className="absolute -bottom-0.5 -right-0.5 rounded-full border border-slate-950 px-1 text-[8px] font-extrabold leading-tight text-white"
+                      style={{ backgroundColor: batteryColor }}
+                    >
+                      {f.battery}
+                    </span>
+                  )}
                 </div>
                 <span className="max-w-12 truncate text-[10px] font-semibold text-slate-100">
                   {f.name}

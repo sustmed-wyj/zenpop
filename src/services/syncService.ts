@@ -25,7 +25,7 @@ export interface LocationSnapshot {
   colorTo: string;
   coord: LatLng;
   speedKmh: number;
-  battery: number;
+  battery: number | null;
   isCharging: boolean;
   privacyMode: PrivacyMode;
   blurRadiusMeters: number;
@@ -100,11 +100,21 @@ export function buildPublishableLocation(
     isCharging: user.isCharging,
     privacyMode: resolved.mode,
     blurRadiusMeters: resolved.blurRadiusMeters,
-    placeName: resolved.mode === 'frozen' ? '位置已冻结' : resolved.mode === 'blurred' ? '附近区域' : '实时在线',
-    placeEmoji: resolved.mode === 'frozen' ? '🧊' : resolved.mode === 'blurred' ? '🟡' : '📍',
+    placeName:
+      resolved.mode === 'frozen'
+        ? '位置已冻结'
+        : resolved.mode === 'blurred'
+          ? '附近区域'
+          : user.placeName || '实时在线',
+    placeEmoji:
+      resolved.mode === 'frozen'
+        ? '🧊'
+        : resolved.mode === 'blurred'
+          ? '🟡'
+          : user.placeEmoji || '📍',
     statusBubble: bubbleActive ? user.statusBubble : '',
     statusBubbleExpiresAt: bubbleActive ? user.statusBubbleExpiresAt : 0,
-    stayStartMs: user.lastUpdatedMs || nowMs,
+    stayStartMs: user.stayStartMs || user.lastUpdatedMs || nowMs,
     updatedAtMs: nowMs,
   };
 }
@@ -122,11 +132,11 @@ function snapshotToFriend(s: LocationSnapshot, prev?: Friend, nowMs: number = Da
     coord: s.coord,
     speedKmh: s.speedKmh ?? 0,
     heading: prev?.heading ?? 0,
-    battery: s.battery ?? 100,
+    battery: typeof s.battery === 'number' && s.battery >= 0 ? s.battery : null,
     isCharging: Boolean(s.isCharging),
     placeName: s.placeName || (s.privacyMode === 'blurred' ? '附近区域' : s.privacyMode === 'frozen' ? '冻结中' : '实时位置'),
     placeEmoji: s.placeEmoji || (s.privacyMode === 'blurred' ? '🟡' : s.privacyMode === 'frozen' ? '🧊' : '📍'),
-    stayStartMs: prev?.stayStartMs ?? s.stayStartMs ?? s.updatedAtMs,
+    stayStartMs: s.stayStartMs || prev?.stayStartMs || s.updatedAtMs,
     isMoving: (s.speedKmh ?? 0) >= 1.5,
     statusBubble: bubbleActive ? s.statusBubble : '',
     statusBubbleExpiresAt: bubbleActive ? s.statusBubbleExpiresAt : 0,
@@ -178,7 +188,7 @@ function rowToSnapshot(row: DbLocationRow): LocationSnapshot {
     colorTo: row.color_to || '#8b5cf6',
     coord: { lat: Number(row.lat), lng: Number(row.lng) },
     speedKmh: Number(row.speed_kmh ?? 0),
-    battery: Number(row.battery ?? 100),
+    battery: row.battery !== null && row.battery >= 0 ? Number(row.battery) : null,
     isCharging: Boolean(row.is_charging),
     privacyMode: (row.privacy_mode ?? 'precise') as PrivacyMode,
     blurRadiusMeters: Number(row.blur_radius_m ?? 0),
@@ -456,18 +466,18 @@ export class RealtimeSyncClient {
               lat: normalized.coord.lat,
               lng: normalized.coord.lng,
               speed_kmh: normalized.speedKmh,
-              battery: normalized.battery,
+              battery: normalized.battery === null ? -1 : normalized.battery,
               is_charging: normalized.isCharging,
               privacy_mode: normalized.privacyMode,
               blur_radius_m: Math.round(normalized.blurRadiusMeters),
-              place_name: snapshot.placeName,
-              place_emoji: snapshot.placeEmoji,
-              status_bubble: snapshot.statusBubble || null,
-              status_bubble_expires_at: snapshot.statusBubbleExpiresAt
-                ? new Date(snapshot.statusBubbleExpiresAt).toISOString()
+              place_name: normalized.placeName,
+              place_emoji: normalized.placeEmoji,
+              status_bubble: normalized.statusBubble || null,
+              status_bubble_expires_at: normalized.statusBubbleExpiresAt
+                ? new Date(normalized.statusBubbleExpiresAt).toISOString()
                 : null,
-              stay_start_at: new Date(snapshot.stayStartMs).toISOString(),
-              updated_at: new Date(snapshot.updatedAtMs).toISOString(),
+              stay_start_at: new Date(normalized.stayStartMs).toISOString(),
+              updated_at: new Date(normalized.updatedAtMs).toISOString(),
             },
             { onConflict: 'room_code,user_id' },
           )
@@ -516,6 +526,26 @@ export class RealtimeSyncClient {
           .then(() => undefined, () => undefined);
       }
     }
+  }
+
+  async removePeer(userId: string): Promise<boolean> {
+    if (this.closed) return false;
+    const room = this.config.roomCode.trim();
+    if (this.config.transport === 'supabase' && this.supabase && room) {
+      try {
+        const { error } = await this.supabase
+          .from('user_locations')
+          .delete()
+          .eq('room_code', room)
+          .eq('user_id', userId);
+        if (error) return false;
+      } catch {
+        return false;
+      }
+    }
+    this.peers.delete(userId);
+    this.emitPeers();
+    return true;
   }
 
   disconnect(): void {

@@ -24,12 +24,14 @@ import type {
   PingWave,
   PrivacyMode,
   PrivacySettings,
+  SavedPlace,
   SyncConfig,
   UserProfile,
   UserState,
 } from './types';
 import { bearingDegrees, distanceMeters } from './utils/coordTransform';
 import { DEFAULT_PRIVACY_SETTINGS, getEffectivePrivacyMode } from './utils/privacy';
+import { DEFAULT_PLACE_RADIUS_M, matchSavedPlace, updateStayTracker } from './utils/places';
 import { playBump, playFreeze, playPing, playPop, setSoundMuted } from './utils/sound';
 import { decodeInviteCode } from './utils/invite';
 import { addVisitedPoint, computeFogStats, seedStarterFog } from './services/fogOfWar';
@@ -72,6 +74,7 @@ const STORAGE_KEYS = {
   tabProfile: 'zenpop:tabProfile',
   bgEnabled: 'zenpop:bgEnabled',
   bgMode: 'zenpop:bgMode',
+  savedPlaces: 'zenpop:savedPlaces',
 };
 
 function loadTabProfile(): UserProfile | null {
@@ -118,15 +121,24 @@ export function App() {
     coord: DEFAULT_CITY.center,
     speedKmh: 0,
     heading: 0,
-    battery: 88,
+    battery: null,
     isCharging: false,
     isRealGps: false,
     gpsStatus: 'sim',
     accuracyMeters: 15,
     lastUpdatedMs: Date.now(),
+    placeName: '',
+    placeEmoji: '',
+    stayStartMs: Date.now(),
     statusBubble: '',
     statusBubbleExpiresAt: 0,
   }));
+
+  const [savedPlaces, setSavedPlaces] = useState<SavedPlace[]>([]);
+  const stayAnchorRef = useRef<{ coord: LatLng; stayStartMs: number }>({
+    coord: DEFAULT_CITY.center,
+    stayStartMs: Date.now(),
+  });
 
   const [demoFriends, setDemoFriends] = useState<Friend[]>(() =>
     createDemoFriends(DEFAULT_CITY.center),
@@ -269,6 +281,7 @@ export function App() {
         savedProfile,
         savedBgEnabled,
         savedBgMode,
+        storedPlaces,
       ] = await Promise.all([
         loadJson<string | null>(STORAGE_KEYS.cityId, null),
         loadJson<MapStyleId | null>(STORAGE_KEYS.mapStyle, null),
@@ -278,8 +291,10 @@ export function App() {
         loadJson<UserProfile | null>(STORAGE_KEYS.profile, null),
         loadJson<boolean>(STORAGE_KEYS.bgEnabled, false),
         loadJson<BackgroundKeepAliveMode>(STORAGE_KEYS.bgMode, 'balanced'),
+        loadJson<SavedPlace[] | null>(STORAGE_KEYS.savedPlaces, null),
       ]);
       if (!alive) return;
+      if (storedPlaces && Array.isArray(storedPlaces)) setSavedPlaces(storedPlaces);
 
       if (savedCityId) {
         const found = CITY_PRESETS.find((c) => c.id === savedCityId);
@@ -409,6 +424,57 @@ export function App() {
   useEffect(() => {
     saveJson(STORAGE_KEYS.bgMode, bgMode);
   }, [bgMode]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.savedPlaces, savedPlaces);
+  }, [savedPlaces]);
+
+  // Periodically refresh real device battery (every 60s) on Android/Chrome
+  useEffect(() => {
+    const refresh = () => {
+      readBatteryInfo().then((bat) => {
+        setUser((u) =>
+          u.battery === bat.level && u.isCharging === bat.isCharging
+            ? u
+            : { ...u, battery: bat.level, isCharging: bat.isCharging },
+        );
+      });
+    };
+    const t = window.setInterval(refresh, 60_000);
+    return () => window.clearInterval(t);
+  }, []);
+
+  // Automatically match saved place name & maintain accurate stay duration
+  useEffect(() => {
+    const now = Date.now();
+    const stay = updateStayTracker(
+      stayAnchorRef.current.coord,
+      stayAnchorRef.current.stayStartMs,
+      user.coord,
+      now,
+    );
+    if (stay.changed) {
+      stayAnchorRef.current = { coord: stay.anchor, stayStartMs: stay.stayStartMs };
+    }
+    const matched = matchSavedPlace(user.coord, savedPlaces);
+    const nextPlaceName = matched?.name ?? '';
+    const nextPlaceEmoji = matched?.emoji ?? '';
+    setUser((u) => {
+      if (
+        u.placeName === nextPlaceName &&
+        u.placeEmoji === nextPlaceEmoji &&
+        u.stayStartMs === stay.stayStartMs
+      ) {
+        return u;
+      }
+      return {
+        ...u,
+        placeName: nextPlaceName,
+        placeEmoji: nextPlaceEmoji,
+        stayStartMs: stay.stayStartMs,
+      };
+    });
+  }, [user.coord.lat, user.coord.lng, savedPlaces]);
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -1225,6 +1291,8 @@ export function App() {
         open={showSettingsModal}
         city={city}
         user={user}
+        realFriends={realFriends}
+        savedPlaces={savedPlaces}
         useRealGps={useRealGps}
         gpsStatus={user.gpsStatus}
         syncConfig={syncConfig}
@@ -1237,6 +1305,30 @@ export function App() {
         onUpdateSyncConfig={setSyncConfig}
         onToggleBgKeepAlive={setBgEnabled}
         onChangeBgMode={setBgMode}
+        onRemovePeer={async (peerId) => {
+          const ok = await syncClientRef.current?.removePeer(peerId);
+          if (ok) {
+            setSelectedFriendId((cur) => (cur === peerId ? null : cur));
+            showToast('已从房间移除该设备记录 🗑️');
+          } else {
+            showToast('移除失败，请检查网络连接');
+          }
+        }}
+        onAddSavedPlace={(name, emoji) => {
+          const place: SavedPlace = {
+            id: `place_${Date.now().toString(36)}`,
+            name,
+            emoji,
+            coord: user.coord,
+            radiusMeters: DEFAULT_PLACE_RADIUS_M,
+          };
+          setSavedPlaces((prev) => [...prev.filter((p) => p.name !== name), place]);
+          showToast(`已将当前位置设为 ${emoji} ${name}`);
+        }}
+        onDeleteSavedPlace={(id) => {
+          setSavedPlaces((prev) => prev.filter((p) => p.id !== id));
+          showToast('已删除该常用地点');
+        }}
         onOpenProfile={() => setShowProfileModal(true)}
         onToast={showToast}
       />

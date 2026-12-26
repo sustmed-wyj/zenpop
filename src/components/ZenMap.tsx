@@ -229,9 +229,14 @@ function updateFriendMarkerDom(root: HTMLDivElement, friend: Friend, isSelected:
 
   const battery = root.querySelector('.zen-battery-badge') as HTMLDivElement | null;
   if (battery) {
-    battery.textContent = `${friend.isCharging ? '⚡' : ''}${friend.battery}%`;
-    battery.style.backgroundColor =
-      friend.battery <= 20 ? '#f43f5e' : friend.isCharging ? '#16a34a' : '#0284c7';
+    if (friend.battery === null) {
+      battery.style.display = 'none';
+    } else {
+      battery.style.display = 'block';
+      battery.textContent = `${friend.isCharging ? '⚡' : ''}${friend.battery}%`;
+      battery.style.backgroundColor =
+        friend.battery <= 20 ? '#f43f5e' : friend.isCharging ? '#16a34a' : '#0284c7';
+    }
   }
 
   const speedBadge = root.querySelector('.zen-speed-badge') as HTMLDivElement | null;
@@ -253,7 +258,7 @@ function updateFriendMarkerDom(root: HTMLDivElement, friend: Friend, isSelected:
     if (hasFreshBubble && (isSelected || friend.isRealFriend)) {
       statusChip.textContent = friend.statusBubble;
       statusChip.style.display = 'block';
-    } else if (friend.battery <= 20) {
+    } else if (friend.battery !== null && friend.battery <= 20) {
       statusChip.textContent = '⚠️ 低电量';
       statusChip.style.display = 'block';
     } else if (friend.isRealFriend && friend.privacyMode === 'blurred') {
@@ -261,6 +266,14 @@ function updateFriendMarkerDom(root: HTMLDivElement, friend: Friend, isSelected:
       statusChip.style.display = 'block';
     } else if (friend.isRealFriend && friend.privacyMode === 'frozen') {
       statusChip.textContent = '🧊 已冻结';
+      statusChip.style.display = 'block';
+    } else if (
+      friend.isRealFriend &&
+      friend.placeName &&
+      friend.placeName !== '实时在线' &&
+      friend.placeName !== '实时位置'
+    ) {
+      statusChip.textContent = `${friend.placeEmoji} ${friend.placeName}`;
       statusChip.style.display = 'block';
     } else {
       statusChip.style.display = 'none';
@@ -291,9 +304,14 @@ function updateMeMarkerDom(root: HTMLDivElement, user: UserState): void {
     }
   }
   if (battery) {
-    battery.textContent = `${user.isCharging ? '⚡' : ''}${user.battery}%`;
-    battery.style.backgroundColor =
-      user.battery <= 20 ? '#f43f5e' : user.isCharging ? '#16a34a' : '#0284c7';
+    if (user.battery === null) {
+      battery.style.display = 'none';
+    } else {
+      battery.style.display = 'block';
+      battery.textContent = `${user.isCharging ? '⚡' : ''}${user.battery}%`;
+      battery.style.backgroundColor =
+        user.battery <= 20 ? '#f43f5e' : user.isCharging ? '#16a34a' : '#0284c7';
+    }
   }
   if (speedBadge) {
     if (user.speedKmh >= 1.5) {

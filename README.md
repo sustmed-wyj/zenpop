@@ -24,11 +24,12 @@ git push -u origin main
 3. 女朋友用 **iPhone Safari** 打开 → 点底部「分享」→ **「添加到主屏幕」** 即成全屏 App！
    *(可选：在「设置 → 后台保活」复制快捷指令参数，实现 iPhone 后台静默更新位置；若想国内访问更快，也可改用仓库内置的 `vercel.json` 或 `public/_redirects` 部署到 Vercel / Cloudflare Pages。)*
 
-### 第 4 步：拿你的安卓 APK 安装包（免装 Android Studio）
-1. 在 GitHub 仓库 → **Actions → Build Android APK** 等待编译完成（或手动 `Run workflow`）。
-2. 下载 Artifact **`ZenPop-debug-apk`**，解压得到 `app-debug.apk` 安装到安卓手机。
-3. 打开 ZenPop 右上角 ⚙️ → **情侣联机 → 云端互通**，填入第 1 步的 Supabase URL / Key 与房间暗号（如 `love520`）。
-4. 点 **「复制情侣口令」** 发给女朋友粘贴加入，正式双机实时互通！
+### 第 4 步：拿你的安卓 APK 安装包（免装 Android Studio、免登录直下）
+- **手机浏览器直接点下载安装**：
+  **`https://github.com/sustmed-wyj/zenpop/releases/latest/download/ZenPop.apk`**
+  *(每次代码推送到 GitHub 后，`Build Android APK` 会自动编译并覆盖更新这个固定直链，免登录、免解压！)*
+- 打开 ZenPop 右上角 ⚙️ → **情侣联机 → 云端互通**，填入第 1 步的 Supabase URL / Key 与房间暗号（如 `love520`）。
+- 点 **「复制情侣口令」** 发给女朋友粘贴加入，正式双机实时互通！
 
 ### 国产安卓手机防杀后台提醒
 - 定位权限选 **「始终允许」**，并在 App 内「设置 → 后台保活」开启 **后台息屏持续定位守护**。

@@ -26,6 +26,14 @@ export interface UserProfile {
   colorTo: string;
 }
 
+export interface SavedPlace {
+  id: string;
+  name: string;
+  emoji: string;
+  coord: LatLng; // WGS-84
+  radiusMeters: number;
+}
+
 export interface Friend {
   id: string;
   name: string;
@@ -37,7 +45,7 @@ export interface Friend {
   coord: LatLng; // Real WGS-84 coordinate (or privacy-filtered for real friends)
   speedKmh: number;
   heading: number; // degrees 0-360
-  battery: number; // 0-100
+  battery: number | null; // 0-100, or null when unavailable (e.g. iOS Safari)
   isCharging: boolean;
   placeName: string;
   placeEmoji: string;
@@ -68,12 +76,15 @@ export interface UserState {
   coord: LatLng; // Real WGS-84 coordinate
   speedKmh: number;
   heading: number;
-  battery: number;
+  battery: number | null;
   isCharging: boolean;
   isRealGps: boolean;
   gpsStatus: 'locating' | 'real' | 'sim' | 'denied';
   accuracyMeters: number;
   lastUpdatedMs: number;
+  placeName: string;
+  placeEmoji: string;
+  stayStartMs: number;
   statusBubble: string;
   statusBubbleExpiresAt: number;
 }

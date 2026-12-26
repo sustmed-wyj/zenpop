@@ -5,7 +5,7 @@ import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
 import type { LatLng } from '../types';
 
 export interface BatteryInfo {
-  level: number; // 0-100
+  level: number | null; // 0-100, or null when unsupported (e.g. iOS Safari)
   isCharging: boolean;
 }
 
@@ -45,25 +45,29 @@ export async function readBatteryInfo(): Promise<BatteryInfo> {
   try {
     if (Capacitor.isNativePlatform()) {
       const info = await Device.getBatteryInfo();
-      return {
-        level: Math.round((info.batteryLevel ?? 0.86) * 100),
-        isCharging: Boolean(info.isCharging),
-      };
+      if (typeof info.batteryLevel === 'number' && info.batteryLevel >= 0) {
+        return {
+          level: Math.round(info.batteryLevel * 100),
+          isCharging: Boolean(info.isCharging),
+        };
+      }
     }
     const nav = navigator as Navigator & {
       getBattery?: () => Promise<{ level: number; charging: boolean }>;
     };
     if (nav && typeof nav.getBattery === 'function') {
       const bat = await nav.getBattery();
-      return {
-        level: Math.round((bat.level ?? 0.86) * 100),
-        isCharging: Boolean(bat.charging),
-      };
+      if (typeof bat.level === 'number' && bat.level >= 0) {
+        return {
+          level: Math.round(bat.level * 100),
+          isCharging: Boolean(bat.charging),
+        };
+      }
     }
   } catch {
-    // Fallback below
+    // Unsupported or blocked by browser privacy policy
   }
-  return { level: 88, isCharging: false };
+  return { level: null, isCharging: false };
 }
 
 export async function requestCurrentPosition(): Promise<GpsReading | null> {

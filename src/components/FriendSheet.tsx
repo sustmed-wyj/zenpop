@@ -73,11 +73,13 @@ export const FriendSheet: React.FC<FriendSheetProps> = ({
   };
 
   const batteryColor =
-    friend.battery <= 20
-      ? '#f43f5e'
-      : friend.isCharging
-        ? '#22c55e'
-        : '#38bdf8';
+    friend.battery === null
+      ? '#94a3b8'
+      : friend.battery <= 20
+        ? '#f43f5e'
+        : friend.isCharging
+          ? '#22c55e'
+          : '#38bdf8';
 
   const bubbleActive =
     Boolean(friend.statusBubble) &&
@@ -185,21 +187,32 @@ export const FriendSheet: React.FC<FriendSheetProps> = ({
           <div className="rounded-2xl bg-white/5 px-3 py-2">
             <div className="flex items-center justify-between text-[10px] text-slate-400">
               <span>手机电量</span>
-              {friend.isCharging ? (
+              {friend.battery === null ? (
+                <span>🍎</span>
+              ) : friend.isCharging ? (
                 <BatteryCharging className="h-3.5 w-3.5 text-emerald-400" />
               ) : (
                 <Battery className="h-3.5 w-3.5" style={{ color: batteryColor }} />
               )}
             </div>
-            <div className="text-sm font-black" style={{ color: batteryColor }}>
-              {friend.battery}%
-            </div>
-            <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-              <div
-                className="h-full rounded-full transition-all"
-                style={{ width: `${friend.battery}%`, backgroundColor: batteryColor }}
-              />
-            </div>
+            {friend.battery === null ? (
+              <>
+                <div className="text-sm font-black text-slate-200">iOS 网页</div>
+                <div className="truncate text-[10px] text-slate-400">系统限制读取电量</div>
+              </>
+            ) : (
+              <>
+                <div className="text-sm font-black" style={{ color: batteryColor }}>
+                  {friend.battery}%
+                </div>
+                <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full rounded-full transition-all"
+                    style={{ width: `${friend.battery}%`, backgroundColor: batteryColor }}
+                  />
+                </div>
+              </>
+            )}
           </div>
 
           <div className="rounded-2xl bg-white/5 px-3 py-2">

@@ -128,19 +128,25 @@ export const TopHud: React.FC<TopHudProps> = ({
               )}
               <span className="text-slate-500">·</span>
               <span>
-                {speedInfo.emoji} {user.speedKmh >= 1.2 ? `${user.speedKmh.toFixed(0)} km/h` : '静止'}
+                {user.placeName && user.placeName !== '实时在线'
+                  ? `${user.placeEmoji} ${user.placeName}`
+                  : `${speedInfo.emoji} ${user.speedKmh >= 1.2 ? `${user.speedKmh.toFixed(0)} km/h` : '静止'}`}
               </span>
-              <span className="text-slate-500">·</span>
-              <span className="flex items-center gap-0.5">
-                {user.isCharging ? (
-                  <BatteryCharging className="h-3 w-3 text-emerald-400" />
-                ) : (
-                  <Battery
-                    className={`h-3 w-3 ${user.battery <= 20 ? 'text-rose-400' : 'text-slate-300'}`}
-                  />
-                )}
-                {user.battery}%
-              </span>
+              {user.battery !== null && (
+                <>
+                  <span className="text-slate-500">·</span>
+                  <span className="flex items-center gap-0.5">
+                    {user.isCharging ? (
+                      <BatteryCharging className="h-3 w-3 text-emerald-400" />
+                    ) : (
+                      <Battery
+                        className={`h-3 w-3 ${user.battery <= 20 ? 'text-rose-400' : 'text-slate-300'}`}
+                      />
+                    )}
+                    {user.battery}%
+                  </span>
+                </>
+              )}
             </div>
           </div>
         </button>

@@ -10,6 +10,7 @@ import {
 import { DEFAULT_PRIVACY_SETTINGS, resolveVisibleLocation } from '../privacy';
 import { buildInviteUrl, decodeInviteCode, encodeInviteCode } from '../invite';
 import { buildIosShortcutGuide } from '../iosShortcut';
+import { matchSavedPlace, updateStayTracker } from '../places';
 import { addVisitedPoint, computeFogStats, coordToCellKey } from '../../services/fogOfWar';
 import { CITY_PRESETS } from '../../services/simulation';
 import { buildPublishableLocation } from '../../services/syncService';
@@ -165,9 +166,25 @@ describe('buildPublishableLocation privacy enforcement', () => {
     gpsStatus: 'real',
     accuracyMeters: 10,
     lastUpdatedMs: 1_700_000_000_000,
+    placeName: '家',
+    placeEmoji: '🏠',
+    stayStartMs: 1_699_999_000_000,
     statusBubble: '想你了 💕',
     statusBubbleExpiresAt: 1_700_001_000_000,
   };
+
+  it('preserves null battery and matched saved place in precise mode', () => {
+    const snap = buildPublishableLocation(
+      'love520',
+      { ...user, battery: null },
+      DEFAULT_PRIVACY_SETTINGS,
+      1_700_000_000_500,
+    );
+    expect(snap.battery).toBeNull();
+    expect(snap.placeName).toBe('家');
+    expect(snap.placeEmoji).toBe('🏠');
+    expect(snap.stayStartMs).toBe(1_699_999_000_000);
+  });
 
   it('strips exact speed and offsets coord in blurred mode before publishing', () => {
     const snap = buildPublishableLocation(
@@ -245,5 +262,30 @@ describe('buildIosShortcutGuide', () => {
     expect(parsed.room_code).toBe('love520');
     expect(parsed.user_id).toBe('iphone_1');
     expect(parsed.display_name).toBe('宝贝');
+  });
+});
+
+describe('saved places and stay tracker', () => {
+  const home = {
+    id: 'home',
+    name: '家',
+    emoji: '🏠',
+    coord: { lat: 31.2304, lng: 121.4737 },
+    radiusMeters: 120,
+  };
+
+  it('matches closest saved place within radius and ignores far coords', () => {
+    expect(matchSavedPlace({ lat: 31.2308, lng: 121.4739 }, [home])?.name).toBe('家');
+    expect(matchSavedPlace({ lat: 31.24, lng: 121.49 }, [home])).toBeNull();
+  });
+
+  it('keeps stayStartMs when within 80m and resets when leaving', () => {
+    const stay = updateStayTracker(home.coord, 1000, { lat: 31.2306, lng: 121.4738 }, 5000);
+    expect(stay.changed).toBe(false);
+    expect(stay.stayStartMs).toBe(1000);
+
+    const moved = updateStayTracker(home.coord, 1000, { lat: 31.233, lng: 121.476 }, 9000);
+    expect(moved.changed).toBe(true);
+    expect(moved.stayStartMs).toBe(9000);
   });
 });
