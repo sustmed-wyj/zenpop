@@ -107,12 +107,13 @@ export async function fetchLiveWeather(coord: LatLng): Promise<WeatherInfo | nul
 
   if (omData?.current && typeof omData.current.temperature_2m === 'number') {
     const cur = omData.current;
+    const temp = cur.temperature_2m!;
     const isDay = cur.is_day !== 0;
     const code = Number(cur.weather_code ?? 0);
     const meta = mapWeatherCode(code, isDay);
     const info: WeatherInfo = {
-      tempC: Math.round(cur.temperature_2m),
-      apparentTempC: Math.round(cur.apparent_temperature ?? cur.temperature_2m),
+      tempC: Math.round(temp),
+      apparentTempC: Math.round(cur.apparent_temperature ?? temp),
       weatherCode: code,
       label: meta.label,
       emoji: meta.emoji,
