@@ -1,7 +1,7 @@
 import type { LatLng, WeatherInfo } from '../types';
 
 const CACHE_TTL_MS = 20 * 60_000;
-const STORAGE_PREFIX = 'zenpop:weather:';
+const STORAGE_PREFIX = 'zenpop:weather:v2:';
 const weatherCache = new Map<string, WeatherInfo>();
 
 /** Maps Open-Meteo WMO weather interpretation codes to Chinese label + universally supported emoji. */
@@ -18,6 +18,37 @@ export function mapWeatherCode(code: number, isDay: boolean = true): { label: st
   if (code === 85 || code === 86) return { label: '阵雪', emoji: '❄️' };
   if (code >= 95) return { label: '雷阵雨', emoji: '⛈️' };
   return { label: '多云', emoji: isDay ? '⛅' : '☁️' };
+}
+
+/** Normalizes wttr.in WWO weather codes into standard Open-Meteo WMO codes. */
+export function wttrCodeToWmoCode(wttrCode: number): number {
+  if (wttrCode === 113) return 0;
+  if (wttrCode === 116) return 2;
+  if (wttrCode === 119 || wttrCode === 122) return 3;
+  if (wttrCode === 143 || wttrCode === 248 || wttrCode === 260) return 45;
+  if (
+    wttrCode === 176 ||
+    wttrCode === 263 ||
+    wttrCode === 266 ||
+    wttrCode === 293 ||
+    wttrCode === 296 ||
+    wttrCode === 353
+  ) {
+    return 61;
+  }
+  if (wttrCode === 299 || wttrCode === 302 || wttrCode === 356) return 63;
+  if (wttrCode === 305 || wttrCode === 308 || wttrCode === 359) return 65;
+  if (
+    wttrCode === 200 ||
+    wttrCode === 386 ||
+    wttrCode === 389 ||
+    wttrCode === 392 ||
+    wttrCode === 395
+  ) {
+    return 95;
+  }
+  if (wttrCode >= 179 && wttrCode <= 377) return 71;
+  return 2;
 }
 
 /** Maps wttr.in WWO weather codes to our Chinese label + universal emoji. */
@@ -139,12 +170,12 @@ export async function fetchLiveWeather(coord: LatLng): Promise<WeatherInfo | nul
 
   const cc = wttr?.current_condition?.[0];
   if (cc && cc.temp_C !== undefined) {
-    const code = Number(cc.weatherCode ?? 116);
-    const meta = mapWttrCode(code, isLocalDay);
+    const rawCode = Number(cc.weatherCode ?? 116);
+    const meta = mapWttrCode(rawCode, isLocalDay);
     const info: WeatherInfo = {
       tempC: Math.round(Number(cc.temp_C)),
       apparentTempC: Math.round(Number(cc.FeelsLikeC ?? cc.temp_C)),
-      weatherCode: code,
+      weatherCode: wttrCodeToWmoCode(rawCode),
       label: meta.label,
       emoji: meta.emoji,
       windKmh: Math.round(Number(cc.windspeedKmph ?? 0)),

@@ -1,16 +1,18 @@
 import React, { useState } from 'react';
 import { MessageCircleHeart, Send, Trash2, X } from 'lucide-react';
-import type { MoodStickerId } from '../types';
+import type { MoodStickerId, NowPlayingInfo } from '../types';
 import { MOOD_STICKERS } from '../utils/moods';
 
 interface BubbleComposerProps {
   open: boolean;
   currentBubble: string;
   currentMoodSticker: MoodStickerId;
+  nowPlaying: NowPlayingInfo | null;
   onClose: () => void;
   onPublish: (text: string, durationMinutes: number) => void;
   onClear: () => void;
   onSelectMoodSticker: (id: MoodStickerId) => void;
+  onSaveNowPlaying: (next: NowPlayingInfo | null) => void;
 }
 
 const PRESETS = [
@@ -26,17 +28,25 @@ export const BubbleComposer: React.FC<BubbleComposerProps> = ({
   open,
   currentBubble,
   currentMoodSticker,
+  nowPlaying,
   onClose,
   onPublish,
   onClear,
   onSelectMoodSticker,
+  onSaveNowPlaying,
 }) => {
   const [text, setText] = useState(currentBubble);
   const [durationMin, setDurationMin] = useState<number>(30);
+  const [songTitle, setSongTitle] = useState(nowPlaying?.title ?? '');
+  const [songUrl, setSongUrl] = useState(nowPlaying?.url ?? '');
 
   React.useEffect(() => {
-    if (open) setText(currentBubble);
-  }, [open, currentBubble]);
+    if (open) {
+      setText(currentBubble);
+      setSongTitle(nowPlaying?.title ?? '');
+      setSongUrl(nowPlaying?.url ?? '');
+    }
+  }, [open, currentBubble, nowPlaying]);
 
   if (!open) return null;
 
@@ -97,6 +107,60 @@ export const BubbleComposer: React.FC<BubbleComposerProps> = ({
               );
             })}
           </div>
+
+          {currentMoodSticker === 'music' && (
+            <div className="mt-2.5 space-y-1.5 rounded-2xl border border-fuchsia-400/35 bg-fuchsia-500/15 p-2.5">
+              <div className="flex items-center justify-between text-[10px] font-bold text-fuchsia-100">
+                <span>🎵 正在听哪首歌？</span>
+                {nowPlaying?.title && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSongTitle('');
+                      setSongUrl('');
+                      onSaveNowPlaying(null);
+                    }}
+                    className="rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] text-slate-200 hover:bg-white/20"
+                  >
+                    清空
+                  </button>
+                )}
+              </div>
+              <input
+                type="text"
+                maxLength={28}
+                value={songTitle}
+                onChange={(e) => setSongTitle(e.target.value)}
+                placeholder="歌名，如：晴天 - 周杰伦"
+                className="w-full rounded-xl border border-white/15 bg-slate-950/60 px-2.5 py-1.5 text-[11px] text-white placeholder:text-slate-500 focus:border-fuchsia-400 focus:outline-none"
+              />
+              <div className="flex gap-1.5">
+                <input
+                  type="url"
+                  value={songUrl}
+                  onChange={(e) => setSongUrl(e.target.value)}
+                  placeholder="可选：网易云 / QQ 音乐链接"
+                  className="min-w-0 flex-1 rounded-xl border border-white/15 bg-slate-950/60 px-2.5 py-1.5 text-[10px] text-white placeholder:text-slate-500 focus:border-fuchsia-400 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={!songTitle.trim()}
+                  onClick={() => {
+                    const title = songTitle.trim();
+                    if (!title) return;
+                    const cleanUrl = songUrl.trim();
+                    onSaveNowPlaying({
+                      title,
+                      url: /^https?:\/\//i.test(cleanUrl) ? cleanUrl : undefined,
+                    });
+                  }}
+                  className="shrink-0 rounded-xl bg-gradient-to-r from-fuchsia-500 to-pink-500 px-3 py-1.5 text-[11px] font-bold text-white disabled:opacity-40"
+                >
+                  保存
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="mt-2.5 flex flex-wrap gap-1.5">

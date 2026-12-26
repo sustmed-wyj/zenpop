@@ -33,6 +33,7 @@ interface BackgroundLocationPluginInterface {
     ignoringBatteryOptimizations: boolean;
   }>;
   openBatterySettings(): Promise<void>;
+  updateWidget(payload: AndroidWidgetPayload): Promise<{ ok: boolean }>;
   addListener(
     eventName: 'locationUpdate',
     listenerFunc: (data: {
@@ -186,6 +187,23 @@ export async function getBackgroundKeepAliveStatus(
     mode,
     wakeLockActive: webWakeLock !== null,
   };
+}
+
+export interface AndroidWidgetPayload {
+  partnerTitle: string;
+  partnerPlace: string;
+  batteryText: string;
+  daysText: string;
+  updatedText: string;
+}
+
+export async function updateAndroidWidget(payload: AndroidWidgetPayload): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await BackgroundLocation.updateWidget(payload);
+  } catch {
+    // Ignore if running on older native shell
+  }
 }
 
 export async function openAndroidBatterySettings(): Promise<void> {

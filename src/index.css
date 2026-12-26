@@ -561,3 +561,14 @@
   display: inline-block;
   animation: zen-eye-blink 2.4s ease-in-out infinite;
 }
+
+/* Spinning vinyl record for now-playing music status */
+@keyframes zen-vinyl-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.zen-vinyl-spin {
+  display: inline-block;
+  animation: zen-vinyl-spin 3.2s linear infinite;
+}

@@ -6,6 +6,7 @@ import type {
   IncomingReaction,
   LatLng,
   MoodStickerId,
+  NowPlayingInfo,
   PhotoComment,
   PhotoMoment,
   PrivacyMode,
@@ -41,6 +42,7 @@ export interface LocationSnapshot {
   statusBubble: string;
   statusBubbleExpiresAt: number;
   moodSticker?: MoodStickerId;
+  nowPlaying?: NowPlayingInfo | null;
   stayStartMs: number;
   updatedAtMs: number;
 }
@@ -125,6 +127,7 @@ export function buildPublishableLocation(
     statusBubble: bubbleActive ? user.statusBubble : '',
     statusBubbleExpiresAt: bubbleActive ? user.statusBubbleExpiresAt : 0,
     moodSticker: user.moodSticker ?? null,
+    nowPlaying: user.nowPlaying ?? null,
     stayStartMs: user.stayStartMs || user.lastUpdatedMs || nowMs,
     updatedAtMs: nowMs,
   };
@@ -152,6 +155,7 @@ function snapshotToFriend(s: LocationSnapshot, prev?: Friend, nowMs: number = Da
     statusBubble: bubbleActive ? s.statusBubble : '',
     statusBubbleExpiresAt: bubbleActive ? s.statusBubbleExpiresAt : 0,
     moodSticker: s.moodSticker !== undefined ? s.moodSticker : prev?.moodSticker ?? null,
+    nowPlaying: s.nowPlaying !== undefined ? s.nowPlaying : prev?.nowPlaying ?? null,
     lastUpdatedMs: s.updatedAtMs,
     waypoints: [],
     waypointIndex: 0,
@@ -688,6 +692,8 @@ export class RealtimeSyncClient {
         .limit(30);
       if (Array.isArray(msgRows)) {
         for (const r of msgRows.reverse()) {
+          const mediaUrl = typeof r.photo_url === 'string' ? r.photo_url : null;
+          const isAudio = Boolean(mediaUrl && mediaUrl.startsWith('data:audio/'));
           msgs.push({
             id: String(r.id),
             roomCode: String(r.room_code),
@@ -696,7 +702,9 @@ export class RealtimeSyncClient {
             senderEmoji: String(r.sender_emoji || '😎'),
             senderAvatarUrl: r.sender_avatar_url ?? null,
             text: String(r.text || ''),
-            photoUrl: r.photo_url ?? null,
+            photoUrl: isAudio ? null : mediaUrl,
+            audioUrl: isAudio ? mediaUrl : null,
+            audioDurationSec: null,
             createdAtMs: Date.parse(r.created_at) || Date.now(),
           });
         }
@@ -812,7 +820,7 @@ export class RealtimeSyncClient {
             sender_emoji: msg.senderEmoji,
             sender_avatar_url: msg.senderAvatarUrl,
             text: msg.text,
-            photo_url: msg.photoUrl ?? null,
+            photo_url: msg.audioUrl ?? msg.photoUrl ?? null,
             created_at: new Date(msg.createdAtMs).toISOString(),
           })
           .then(() => undefined, () => undefined);

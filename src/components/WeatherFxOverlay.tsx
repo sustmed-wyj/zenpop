@@ -6,16 +6,18 @@ interface WeatherFxOverlayProps {
   enabled: boolean;
 }
 
-type FxKind = 'none' | 'rain' | 'storm' | 'snow' | 'stars';
+export type FxKind = 'none' | 'rain' | 'storm' | 'snow' | 'stars';
 
-function classifyWeatherFx(weather: WeatherInfo | null): FxKind {
+export function classifyWeatherFx(weather: WeatherInfo | null): FxKind {
   if (!weather) return 'none';
+  if (weather.label === '晴') return 'none';
+  if (weather.label === '晴夜') return 'stars';
+
   const code = weather.weatherCode;
-  if (code >= 95) return 'storm';
+  if (code >= 95 && code <= 99) return 'storm';
   if (
     (code >= 51 && code <= 67) ||
     (code >= 80 && code <= 82) ||
-    // wttr.in-mapped rainy codes already normalize into WMO ranges in weatherService
     weather.label.includes('雨')
   ) {
     return 'rain';

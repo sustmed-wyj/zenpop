@@ -39,6 +39,7 @@ import type {
   MapStyleId,
   MidpointTarget,
   MoodStickerId,
+  NowPlayingInfo,
   PhotoComment,
   PhotoMoment,
   PingWave,
@@ -55,7 +56,7 @@ import type {
   WishlistCategory,
   WishlistPin,
 } from './types';
-import { bearingDegrees, computeMidpoint, distanceMeters } from './utils/coordTransform';
+import { bearingDegrees, computeMidpoint, distanceMeters, formatDistance } from './utils/coordTransform';
 import { DEFAULT_PRIVACY_SETTINGS, getEffectivePrivacyMode } from './utils/privacy';
 import { DEFAULT_PLACE_RADIUS_M, matchSavedPlace, updateStayTracker } from './utils/places';
 import {
@@ -76,6 +77,7 @@ import { isTrackWorthyAccuracy, shouldAcceptGpsReading } from './utils/gpsFilter
 import { parseBackup, serializeBackup } from './utils/backup';
 import { checkForAppUpdate } from './services/updateService';
 import { mergeCoupleRoomState, pickNearestCountdown } from './utils/roomState';
+import { type TrailPoint, updateFriendTrails } from './utils/trails';
 import {
   type SecretAchievementDef,
   unlockAchievementIfNew,
@@ -101,6 +103,7 @@ import {
   listenNativeBackgroundLocation,
   startBackgroundKeepAlive,
   stopBackgroundKeepAlive,
+  updateAndroidWidget,
   updateBackgroundKeepAlive,
 } from './services/backgroundLocation';
 import { loadJson, saveJson } from './services/storage';
@@ -139,6 +142,7 @@ const STORAGE_KEYS = {
   hangoutHistory: 'zenpop:hangoutHistory',
   countdowns: 'zenpop:countdowns',
   autoDayNightMap: 'zenpop:autoDayNightMap',
+  nowPlaying: 'zenpop:nowPlaying',
 };
 
 function loadTabProfile(): UserProfile | null {
@@ -197,6 +201,7 @@ export function App() {
     statusBubble: '',
     statusBubbleExpiresAt: 0,
     moodSticker: null,
+    nowPlaying: null,
   }));
 
   const [savedPlaces, setSavedPlaces] = useState<SavedPlace[]>([]);
@@ -263,6 +268,7 @@ export function App() {
   const [updateStatusText, setUpdateStatusText] = useState<string | null>(null);
   const [countdowns, setCountdowns] = useState<CountdownEvent[]>([]);
   const [autoDayNightMap, setAutoDayNightMap] = useState(false);
+  const [friendTrails, setFriendTrails] = useState<Record<string, TrailPoint[]>>({});
   const lastPeekSentRef = useRef<Record<string, number>>({});
   const heartbeatSeqRef = useRef(1);
   const lastGoodGpsRef = useRef<{ coord: LatLng; timestampMs: number } | null>(null);
@@ -445,6 +451,7 @@ export function App() {
         storedHangouts,
         storedCountdowns,
         storedAutoDayNight,
+        storedNowPlaying,
       ] = await Promise.all([
         loadJson<string | null>(STORAGE_KEYS.cityId, null),
         loadJson<MapStyleId | null>(STORAGE_KEYS.mapStyle, null),
@@ -471,10 +478,12 @@ export function App() {
         loadJson<HangoutSession[] | null>(STORAGE_KEYS.hangoutHistory, null),
         loadJson<CountdownEvent[] | null>(STORAGE_KEYS.countdowns, null),
         loadJson<boolean>(STORAGE_KEYS.autoDayNightMap, false),
+        loadJson<NowPlayingInfo | null>(STORAGE_KEYS.nowPlaying, null),
       ]);
       if (!alive) return;
       if (storedCountdowns && Array.isArray(storedCountdowns)) setCountdowns(storedCountdowns);
       setAutoDayNightMap(Boolean(storedAutoDayNight));
+      if (storedNowPlaying?.title) setUser((u) => ({ ...u, nowPlaying: storedNowPlaying }));
       roomStateHydratedRef.current = true;
       if (storedWishlist && Array.isArray(storedWishlist)) setWishlistPins(storedWishlist);
       if (storedCities && Array.isArray(storedCities)) {
@@ -712,6 +721,15 @@ export function App() {
   useEffect(() => {
     saveJson(STORAGE_KEYS.autoDayNightMap, autoDayNightMap);
   }, [autoDayNightMap]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.nowPlaying, user.nowPlaying ?? null);
+  }, [user.nowPlaying]);
+
+  // Update short neon motion trails behind moving friends
+  useEffect(() => {
+    setFriendTrails((prev) => updateFriendTrails(prev, friends));
+  }, [friends]);
 
   // Keep latest room state snapshot updated for safe merging
   latestRoomStateRef.current = {
@@ -1201,6 +1219,7 @@ export function App() {
     user.statusBubble,
     user.statusBubbleExpiresAt,
     user.moodSticker,
+    user.nowPlaying,
     privacy,
     publishSelfNow,
   ]);
@@ -1752,6 +1771,19 @@ export function App() {
     showToast('已清除状态气泡');
   }, [showToast]);
 
+  const handleSaveNowPlaying = useCallback(
+    (next: NowPlayingInfo | null) => {
+      setUser((u) => ({ ...u, nowPlaying: next }));
+      if (next?.title) {
+        playPop(5);
+        showToast(`已挂上黑胶听歌：《${next.title}》🎵`);
+      } else {
+        showToast('已清空正在听的歌');
+      }
+    },
+    [showToast],
+  );
+
   const handleSelectMoodSticker = useCallback(
     (moodId: MoodStickerId) => {
       setUser((u) => ({ ...u, moodSticker: moodId }));
@@ -2061,6 +2093,30 @@ export function App() {
     [coupleSettings.anniversaryDate],
   );
 
+  // Push latest partner snapshot to native Android 4x2 home screen widget
+  useEffect(() => {
+    const partner = realFriends[0] ?? friends[0] ?? null;
+    if (!partner) return;
+    const mood = getMoodMeta(partner.moodSticker);
+    const dist = distanceMeters(user.coord, partner.coord);
+    const placeLabel =
+      partner.placeName && partner.placeName !== '实时在线'
+        ? `${partner.placeEmoji} ${partner.placeName}`
+        : '实时在线';
+    const d = new Date();
+    const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    updateAndroidWidget({
+      partnerTitle: `${partner.emoji} ${partner.name}${mood ? ` · ${mood.emoji}${mood.label}` : ''}`,
+      partnerPlace: `${placeLabel} · 距你 ${formatDistance(dist)}`,
+      batteryText:
+        partner.battery === null
+          ? '🍎 iOS 网页端'
+          : `${partner.isCharging ? '⚡充电中 ' : '电量 '}${partner.battery}%`,
+      daysText: daysTogether !== null ? `第 ${daysTogether} 天` : '',
+      updatedText: hm,
+    }).catch(() => undefined);
+  }, [realFriends, friends, user.coord.lat, user.coord.lng, daysTogether]);
+
   const nearestCountdown = useMemo(() => {
     const picked = pickNearestCountdown(countdowns);
     if (!picked) return null;
@@ -2102,6 +2158,32 @@ export function App() {
       }
     },
     [syncConfig.roomCode, user, checkNightOwl],
+  );
+
+  const handleSendVoiceMessage = useCallback(
+    (audioUrl: string, durationSec: number) => {
+      const msg: ChatMessage = {
+        id: `voice_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        roomCode: syncConfig.roomCode.trim() || 'local',
+        senderId: user.id,
+        senderName: user.name,
+        senderEmoji: user.emoji,
+        senderAvatarUrl: user.avatarUrl,
+        text: `[语音 ${durationSec}"]`,
+        audioUrl,
+        audioDurationSec: durationSec,
+        createdAtMs: Date.now(),
+      };
+      setChatMessages((prev) => [...prev, msg].slice(-80));
+      setDailyStats((prev) => recordDailyInteraction(prev, 'sentMsg'));
+      playPop(5);
+      checkNightOwl();
+      showToast(`已发送 ${durationSec} 秒语音条 🎙️`);
+      if (syncClientRef.current) {
+        syncClientRef.current.sendChatMessage(msg).catch(() => undefined);
+      }
+    },
+    [syncConfig.roomCode, user, checkNightOwl, showToast],
   );
 
   const handlePostPhotoMoment = useCallback(
@@ -2232,6 +2314,7 @@ export function App() {
         midpoint={midpointTarget}
         hangout={activeHangout}
         wishlistPins={wishlistPins}
+        friendTrails={friendTrails}
         isPlacingWish={isPlacingWish}
         isSimWalk={isSimWalk}
         pitch3d={pitch3d}
@@ -2383,10 +2466,12 @@ export function App() {
         open={showBubbleComposer}
         currentBubble={user.statusBubble}
         currentMoodSticker={user.moodSticker ?? null}
+        nowPlaying={user.nowPlaying ?? null}
         onClose={() => setShowBubbleComposer(false)}
         onPublish={handlePublishBubble}
         onClear={handleClearBubble}
         onSelectMoodSticker={handleSelectMoodSticker}
+        onSaveNowPlaying={handleSaveNowPlaying}
       />
 
       <BottomDock
@@ -2556,6 +2641,7 @@ export function App() {
         dailyStats={dailyStats}
         onClose={() => setShowChatDrawer(false)}
         onSendMessage={handleSendChatMessage}
+        onSendVoice={handleSendVoiceMessage}
         onOpenPhotoMoment={() => setShowPhotoModal(true)}
         onPreviewPhoto={(url) => {
           const found = photoMoments.find((p) => p.imageUrl === url);

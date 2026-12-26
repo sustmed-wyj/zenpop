@@ -1,7 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, MessageCircleHeart, Send, X } from 'lucide-react';
+import { Camera, MessageCircleHeart, Mic, Play, Send, Square, X } from 'lucide-react';
 import type { ChatMessage, DailyInteractionStats, Friend, UserState } from '../types';
 import { formatTimeHm, getTopEmoji } from '../utils/couple';
+import {
+  type ActiveVoiceRecorder,
+  isVoiceRecordingSupported,
+  MAX_VOICE_SECONDS,
+  startVoiceRecorder,
+} from '../services/voiceService';
 
 interface ChatDrawerProps {
   open: boolean;
@@ -11,6 +17,7 @@ interface ChatDrawerProps {
   dailyStats: DailyInteractionStats;
   onClose: () => void;
   onSendMessage: (text: string) => void;
+  onSendVoice: (audioUrl: string, durationSec: number) => void;
   onOpenPhotoMoment: () => void;
   onPreviewPhoto: (url: string) => void;
 }
@@ -31,21 +38,117 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
   dailyStats,
   onClose,
   onSendMessage,
+  onSendVoice,
   onOpenPhotoMoment,
   onPreviewPhoto,
 }) => {
   const [text, setText] = useState('');
+  const [recording, setRecording] = useState(false);
+  const [recordSec, setRecordSec] = useState(0);
+  const [playingId, setPlayingId] = useState<string | null>(null);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const recorderRef = useRef<ActiveVoiceRecorder | null>(null);
+  const recordTimerRef = useRef<number | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const listEndRef = useRef<HTMLDivElement | null>(null);
+
+  const clearRecordTimer = () => {
+    if (recordTimerRef.current !== null) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+  };
 
   useEffect(() => {
     if (open) {
       window.setTimeout(() => {
         listEndRef.current?.scrollIntoView({ behavior: 'smooth' });
       }, 60);
+    } else {
+      recorderRef.current?.cancel();
+      recorderRef.current = null;
+      clearRecordTimer();
+      setRecording(false);
+      setRecordSec(0);
+      setVoiceError(null);
+      audioRef.current?.pause();
+      setPlayingId(null);
     }
   }, [open, messages.length]);
 
+  useEffect(() => {
+    return () => {
+      recorderRef.current?.cancel();
+      clearRecordTimer();
+      audioRef.current?.pause();
+    };
+  }, []);
+
   if (!open) return null;
+
+  const handleToggleVoice = async () => {
+    setVoiceError(null);
+    if (recording) {
+      clearRecordTimer();
+      const active = recorderRef.current;
+      recorderRef.current = null;
+      setRecording(false);
+      setRecordSec(0);
+      const res = await active?.stop();
+      if (res && res.audioUrl) {
+        onSendVoice(res.audioUrl, res.durationSec);
+      }
+      return;
+    }
+
+    if (!isVoiceRecordingSupported()) {
+      setVoiceError('当前浏览器暂不支持录音');
+      return;
+    }
+    try {
+      const rec = await startVoiceRecorder((autoRes) => {
+        clearRecordTimer();
+        recorderRef.current = null;
+        setRecording(false);
+        setRecordSec(0);
+        if (autoRes.audioUrl) {
+          onSendVoice(autoRes.audioUrl, autoRes.durationSec);
+        }
+      });
+      recorderRef.current = rec;
+      setRecording(true);
+      setRecordSec(0);
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordSec((s) => Math.min(MAX_VOICE_SECONDS, s + 1));
+      }, 1000);
+    } catch (err) {
+      setVoiceError(err instanceof Error ? err.message : '无法获取麦克风权限');
+    }
+  };
+
+  const handleCancelVoice = () => {
+    clearRecordTimer();
+    recorderRef.current?.cancel();
+    recorderRef.current = null;
+    setRecording(false);
+    setRecordSec(0);
+  };
+
+  const handlePlayAudio = (msg: ChatMessage) => {
+    if (!msg.audioUrl) return;
+    if (playingId === msg.id) {
+      audioRef.current?.pause();
+      setPlayingId(null);
+      return;
+    }
+    audioRef.current?.pause();
+    const audio = new Audio(msg.audioUrl);
+    audioRef.current = audio;
+    setPlayingId(msg.id);
+    audio.onended = () => setPlayingId((cur) => (cur === msg.id ? null : cur));
+    audio.onerror = () => setPlayingId((cur) => (cur === msg.id ? null : cur));
+    audio.play().catch(() => setPlayingId(null));
+  };
 
   const topEmoji = getTopEmoji(dailyStats);
   const totalEmojis = dailyStats.sentEmojis + dailyStats.receivedEmojis;
@@ -151,7 +254,25 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
                           className="mb-1.5 max-h-44 cursor-pointer rounded-xl object-cover"
                         />
                       )}
-                      {m.text && <div>{m.text}</div>}
+                      {m.audioUrl && (
+                        <button
+                          type="button"
+                          onClick={() => handlePlayAudio(m)}
+                          className="flex items-center gap-2 rounded-xl bg-black/25 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-black/40"
+                        >
+                          {playingId === m.id ? (
+                            <Square className="h-3.5 w-3.5 fill-current text-pink-200" />
+                          ) : (
+                            <Play className="h-3.5 w-3.5 fill-current text-pink-200" />
+                          )}
+                          <span>
+                            {playingId === m.id
+                              ? '播放中…'
+                              : `语音 ${m.audioDurationSec ? `${m.audioDurationSec}"` : ''}`}
+                          </span>
+                        </button>
+                      )}
+                      {m.text && !m.audioUrl && <div>{m.text}</div>}
                     </div>
                     <span className="mt-0.5 px-1 text-[9px] text-slate-500">
                       {m.senderName} · {formatTimeHm(m.createdAtMs)}
@@ -177,6 +298,12 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
           ))}
         </div>
 
+        {voiceError && (
+          <div className="border-t border-white/10 bg-rose-500/20 px-3 py-1 text-[10px] text-rose-200">
+            {voiceError}
+          </div>
+        )}
+
         {/* Composer */}
         <div className="flex items-center gap-2 border-t border-white/10 bg-slate-950/60 px-3 py-2.5">
           <button
@@ -189,24 +316,55 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
           >
             <Camera className="h-4 w-4" />
           </button>
-          <input
-            type="text"
-            maxLength={120}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') submit(text);
-            }}
-            placeholder="发一句悄悄话…"
-            className="flex-1 rounded-xl border border-white/15 bg-slate-900 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-pink-400 focus:outline-none"
-          />
+
           <button
-            onClick={() => submit(text)}
-            disabled={!text.trim()}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-r from-indigo-500 to-pink-500 text-white shadow disabled:opacity-40"
+            type="button"
+            onClick={() => {
+              handleToggleVoice().catch(() => undefined);
+            }}
+            title={recording ? '结束并发送语音' : '录制最长 15 秒语音'}
+            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition ${
+              recording
+                ? 'bg-rose-500 text-white animate-pulse shadow'
+                : 'bg-white/10 text-sky-200 hover:bg-sky-500/30'
+            }`}
           >
-            <Send className="h-4 w-4" />
+            {recording ? <Square className="h-4 w-4 fill-current" /> : <Mic className="h-4 w-4" />}
           </button>
+
+          {recording ? (
+            <div className="flex flex-1 items-center justify-between rounded-xl border border-rose-400/50 bg-rose-500/15 px-3 py-2 text-xs font-bold text-rose-100">
+              <span>录音中 {recordSec}s / {MAX_VOICE_SECONDS}s</span>
+              <button
+                type="button"
+                onClick={handleCancelVoice}
+                className="text-[11px] font-semibold text-slate-300 hover:text-white"
+              >
+                取消
+              </button>
+            </div>
+          ) : (
+            <>
+              <input
+                type="text"
+                maxLength={120}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') submit(text);
+                }}
+                placeholder="发一句悄悄话…"
+                className="flex-1 rounded-xl border border-white/15 bg-slate-900 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-pink-400 focus:outline-none"
+              />
+              <button
+                onClick={() => submit(text)}
+                disabled={!text.trim()}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-r from-indigo-500 to-pink-500 text-white shadow disabled:opacity-40"
+              >
+                <Send className="h-4 w-4" />
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

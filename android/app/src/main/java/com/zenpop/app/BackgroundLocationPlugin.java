@@ -2,6 +2,7 @@ package com.zenpop.app;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.PowerManager;
 import android.provider.Settings;
@@ -103,6 +104,26 @@ public class BackgroundLocationPlugin extends Plugin {
                 call.reject("无法打开电池设置");
             }
         }
+    }
+
+    @PluginMethod
+    public void updateWidget(PluginCall call) {
+        Context ctx = getContext();
+        SharedPreferences prefs = ctx.getSharedPreferences(
+            ZenPopWidgetProvider.PREFS_NAME,
+            Context.MODE_PRIVATE
+        );
+        prefs.edit()
+            .putString("partnerTitle", call.getString("partnerTitle", "等待另一半上线"))
+            .putString("partnerPlace", call.getString("partnerPlace", "打开 ZenPop 同步最新位置"))
+            .putString("batteryText", call.getString("batteryText", "轻点打开地图"))
+            .putString("daysText", call.getString("daysText", ""))
+            .putString("updatedText", call.getString("updatedText", ""))
+            .apply();
+        ZenPopWidgetProvider.updateAllWidgets(ctx);
+        JSObject res = new JSObject();
+        res.put("ok", true);
+        call.resolve(res);
     }
 
     private Intent buildServiceIntent(Context ctx, String action, PluginCall call) {

@@ -45,6 +45,11 @@ export type MoodStickerId =
   | 'eat'
   | null;
 
+export interface NowPlayingInfo {
+  title: string;
+  url?: string;
+}
+
 export interface Friend {
   id: string;
   name: string;
@@ -65,6 +70,7 @@ export interface Friend {
   statusBubble: string;
   statusBubbleExpiresAt: number;
   moodSticker?: MoodStickerId;
+  nowPlaying?: NowPlayingInfo | null;
   lastUpdatedMs: number;
   waypoints: LatLng[];
   waypointIndex: number;
@@ -100,6 +106,7 @@ export interface UserState {
   statusBubble: string;
   statusBubbleExpiresAt: number;
   moodSticker?: MoodStickerId;
+  nowPlaying?: NowPlayingInfo | null;
 }
 
 export interface FogCell {
@@ -205,6 +212,8 @@ export interface ChatMessage {
   senderAvatarUrl: string | null;
   text: string;
   photoUrl?: string | null;
+  audioUrl?: string | null;
+  audioDurationSec?: number | null;
   createdAtMs: number;
 }
 

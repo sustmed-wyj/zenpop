@@ -179,7 +179,7 @@ export const FriendSheet: React.FC<FriendSheetProps> = ({
                 )}
               </div>
 
-              {(moodMeta || bubbleActive) && (
+              {(moodMeta || bubbleActive || friend.nowPlaying?.title) && (
                 <div className="mt-1 flex flex-wrap items-center gap-1">
                   {moodMeta && (
                     <span
@@ -190,6 +190,23 @@ export const FriendSheet: React.FC<FriendSheetProps> = ({
                       <span>{moodMeta.label}</span>
                     </span>
                   )}
+                  {friend.nowPlaying?.title &&
+                    (friend.nowPlaying.url && /^https?:\/\//i.test(friend.nowPlaying.url) ? (
+                      <a
+                        href={friend.nowPlaying.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-full border border-fuchsia-300/40 bg-gradient-to-r from-fuchsia-600/45 to-pink-600/45 px-2 py-0.5 text-[10px] font-bold text-fuchsia-100 hover:brightness-110"
+                      >
+                        <span className="zen-vinyl-spin">💿</span>
+                        <span>正在听《{friend.nowPlaying.title}》</span>
+                      </a>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-fuchsia-300/40 bg-gradient-to-r from-fuchsia-600/45 to-pink-600/45 px-2 py-0.5 text-[10px] font-bold text-fuchsia-100">
+                        <span className="zen-vinyl-spin">💿</span>
+                        <span>正在听《{friend.nowPlaying.title}》</span>
+                      </span>
+                    ))}
                   {bubbleActive && (
                     <span className="inline-flex items-center gap-1 rounded-full bg-pink-500/25 px-2 py-0.5 text-[11px] font-semibold text-pink-100">
                       <span>“{friend.statusBubble}”</span>

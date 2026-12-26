@@ -29,7 +29,9 @@ import {
   recordDailyInteraction,
   totalTrackDistanceMeters,
 } from '../couple';
-import { mapWeatherCode } from '../../services/weatherService';
+import { mapWeatherCode, wttrCodeToWmoCode } from '../../services/weatherService';
+import { classifyWeatherFx } from '../../components/WeatherFxOverlay';
+import { updateFriendTrails } from '../trails';
 import { addVisitedPoint, computeFogStats, coordToCellKey } from '../../services/fogOfWar';
 import { CITY_PRESETS } from '../../services/simulation';
 import { buildPublishableLocation } from '../../services/syncService';
@@ -654,5 +656,91 @@ describe('countdowns & couple room state merge', () => {
     expect(merged.visitedCities[0].visitedByMe).toBe(true);
     expect(merged.visitedCities[0].visitedByPartner).toBe(true);
     expect(merged.visitedCities[0].firstVisitedAtMs).toBe(500);
+  });
+});
+
+describe('weather code normalization & motion trails', () => {
+  it('normalizes wttr.in clear code 113 to WMO 0 so clear nights show stars, never storm', () => {
+    expect(wttrCodeToWmoCode(113)).toBe(0);
+    expect(wttrCodeToWmoCode(200)).toBe(95);
+    expect(
+      classifyWeatherFx({
+        tempC: -2,
+        apparentTempC: -4,
+        weatherCode: 113, // legacy cached raw wttr.in code
+        label: '晴夜',
+        emoji: '🌙',
+        windKmh: 5,
+        isDay: false,
+        fetchedAtMs: 0,
+      }),
+    ).toBe('stars');
+    expect(
+      classifyWeatherFx({
+        tempC: 24,
+        apparentTempC: 24,
+        weatherCode: 0,
+        label: '晴',
+        emoji: '☀️',
+        windKmh: 5,
+        isDay: true,
+        fetchedAtMs: 0,
+      }),
+    ).toBe('none');
+    expect(
+      classifyWeatherFx({
+        tempC: 20,
+        apparentTempC: 20,
+        weatherCode: 95,
+        label: '雷阵雨',
+        emoji: '⛈️',
+        windKmh: 20,
+        isDay: false,
+        fetchedAtMs: 0,
+      }),
+    ).toBe('storm');
+  });
+
+  it('records moving trails and clears stopped/stale points', () => {
+    const base = {
+      id: 'f1',
+      name: '糖糖',
+      emoji: '🐱',
+      colorFrom: '#f472b6',
+      colorTo: '#a855f7',
+      coord: { lat: 31.23, lng: 121.47 },
+      speedKmh: 15,
+      heading: 0,
+      battery: 90,
+      isCharging: false,
+      placeName: '',
+      placeEmoji: '',
+      stayStartMs: 0,
+      isMoving: true,
+      statusBubble: '',
+      statusBubbleExpiresAt: 0,
+      lastUpdatedMs: 0,
+      waypoints: [],
+      waypointIndex: 0,
+      waypointProgress: 0,
+      baseSpeedKmh: 15,
+      activityType: 'bike' as const,
+      unreadCount: 0,
+    };
+    let trails = updateFriendTrails({}, [base], 1000);
+    expect(trails.f1).toHaveLength(1);
+    trails = updateFriendTrails(
+      trails,
+      [{ ...base, coord: { lat: 31.2305, lng: 121.47 } }],
+      2000,
+    );
+    expect(trails.f1).toHaveLength(2);
+    // Stopped beyond 12s clears trail
+    trails = updateFriendTrails(
+      trails,
+      [{ ...base, speedKmh: 0, coord: { lat: 31.2305, lng: 121.47 } }],
+      20_000,
+    );
+    expect(trails.f1).toBeUndefined();
   });
 });

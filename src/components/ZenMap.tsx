@@ -40,6 +40,7 @@ interface ZenMapProps {
   midpoint: MidpointTarget | null;
   hangout: HangoutSession | null;
   wishlistPins: WishlistPin[];
+  friendTrails: Record<string, Array<{ lat: number; lng: number }>>;
   isPlacingWish: boolean;
   isSimWalk: boolean;
   pitch3d: boolean;
@@ -395,6 +396,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   midpoint,
   hangout,
   wishlistPins,
+  friendTrails,
   isPlacingWish,
   isSimWalk,
   pitch3d,
@@ -432,6 +434,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     trackPoints,
     replayCoord,
     midpoint,
+    friendTrails,
     isPlacingWish,
     isSimWalk,
     onSelectFriend,
@@ -450,6 +453,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     trackPoints,
     replayCoord,
     midpoint,
+    friendTrails,
     isPlacingWish,
     isSimWalk,
     onSelectFriend,
@@ -762,6 +766,51 @@ export const ZenMap: React.FC<ZenMapProps> = ({
         },
       });
     }
+
+    // 6. Glowing neon motion trails behind moving friends
+    const trailFeatures: GeoJSON.Feature[] = [];
+    const trailsMap = latestRef.current.friendTrails;
+    for (const f of curFriends) {
+      const pts = trailsMap[f.id];
+      if (!pts || pts.length < 2) continue;
+      const coords = pts.map((pt) => {
+        const mp = toMapCoord({ lat: pt.lat, lng: pt.lng }, style);
+        return [mp.lng, mp.lat] as [number, number];
+      });
+      trailFeatures.push({
+        type: 'Feature',
+        properties: { color: f.colorTo || '#ec4899' },
+        geometry: { type: 'LineString', coordinates: coords },
+      });
+    }
+    const hasTrailSrc = ensureSource('zen-trail-src', {
+      type: 'FeatureCollection',
+      features: trailFeatures,
+    });
+    if (!hasTrailSrc) {
+      map.addLayer({
+        id: 'zen-trail-glow',
+        type: 'line',
+        source: 'zen-trail-src',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': ['get', 'color'],
+          'line-width': 10,
+          'line-opacity': 0.28,
+        },
+      });
+      map.addLayer({
+        id: 'zen-trail-core',
+        type: 'line',
+        source: 'zen-trail-src',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#fdf4ff',
+          'line-width': 3.5,
+          'line-opacity': 0.85,
+        },
+      });
+    }
   };
 
   useEffect(() => {
@@ -1026,7 +1075,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
 
     syncOverlays();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [friends, selectedFriendId, user.coord, mapStyle]);
+  }, [friends, friendTrails, selectedFriendId, user.coord, mapStyle]);
 
   useEffect(() => {
     const map = mapRef.current;
