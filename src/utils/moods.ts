@@ -32,7 +32,7 @@ export const MOOD_STICKERS: MoodStickerMeta[] = [
   },
   {
     id: 'tea',
-    emoji: '🧋',
+    emoji: '🥤',
     label: '喝奶茶',
     badgeBg: 'linear-gradient(135deg, #f59e0b, #ea580c)',
     description: '续命快乐水',
