@@ -22,6 +22,12 @@ import { HeartbeatOverlay, IncomingHeartbeatPulse } from './components/Heartbeat
 import { LandmarkModal } from './components/LandmarkModal';
 import { TrailDesignLab } from './lab/TrailDesignLab';
 import { getTrailSkinMeta, type TrailSkinId } from './trails/types';
+import { LandmarkDesignLab } from './lab/LandmarkDesignLab';
+import {
+  type ArchLightingId,
+  type ArchStyleId,
+  getArchStyleMeta,
+} from './landmarks3d/types';
 import type {
   BackgroundKeepAliveMode,
   BackgroundStatus,
@@ -151,6 +157,8 @@ const STORAGE_KEYS = {
   visitedLandmarks: 'zenpop:visitedLandmarks',
   rainbowTrailsEnabled: 'zenpop:rainbowTrailsEnabled',
   trailSkin: 'zenpop:trailSkin',
+  archStyle: 'zenpop:archStyle',
+  archLighting: 'zenpop:archLighting',
 };
 
 function loadTabProfile(): UserProfile | null {
@@ -281,8 +289,13 @@ export function App() {
   const [showLandmarks, setShowLandmarks] = useState(true);
   const [rainbowTrailsEnabled, setRainbowTrailsEnabled] = useState(true);
   const [trailSkin, setTrailSkin] = useState<TrailSkinId>('iridescent-impression');
+  const [archStyle, setArchStyle] = useState<ArchStyleId>('architectural-impressionism');
+  const [archLighting, setArchLighting] = useState<ArchLightingId>('auto');
   const [showTrailLab, setShowTrailLab] = useState<boolean>(
     () => typeof window !== 'undefined' && window.location.search.includes('lab=trails'),
+  );
+  const [showLandmarkLab, setShowLandmarkLab] = useState<boolean>(
+    () => typeof window !== 'undefined' && window.location.search.includes('lab=landmarks'),
   );
   const [visitedLandmarkIds, setVisitedLandmarkIds] = useState<string[]>([]);
   const [activeLandmark, setActiveLandmark] = useState<MapLandmark | null>(null);
@@ -473,6 +486,8 @@ export function App() {
         storedVisitedLandmarks,
         storedRainbowTrails,
         storedTrailSkin,
+        storedArchStyle,
+        storedArchLighting,
       ] = await Promise.all([
         loadJson<string | null>(STORAGE_KEYS.cityId, null),
         loadJson<MapStyleId | null>(STORAGE_KEYS.mapStyle, null),
@@ -504,6 +519,8 @@ export function App() {
         loadJson<string[] | null>(STORAGE_KEYS.visitedLandmarks, null),
         loadJson<boolean>(STORAGE_KEYS.rainbowTrailsEnabled, true),
         loadJson<TrailSkinId | null>(STORAGE_KEYS.trailSkin, null),
+        loadJson<ArchStyleId | null>(STORAGE_KEYS.archStyle, null),
+        loadJson<ArchLightingId | null>(STORAGE_KEYS.archLighting, null),
       ]);
       if (!alive) return;
       if (storedCountdowns && Array.isArray(storedCountdowns)) setCountdowns(storedCountdowns);
@@ -515,6 +532,8 @@ export function App() {
         setTrailSkin(storedTrailSkin);
         setUser((u) => ({ ...u, trailSkin: storedTrailSkin }));
       }
+      if (storedArchStyle) setArchStyle(storedArchStyle);
+      if (storedArchLighting) setArchLighting(storedArchLighting);
       if (storedVisitedLandmarks && Array.isArray(storedVisitedLandmarks)) {
         setVisitedLandmarkIds(storedVisitedLandmarks);
       }
@@ -771,6 +790,14 @@ export function App() {
   useEffect(() => {
     saveJson(STORAGE_KEYS.trailSkin, trailSkin);
   }, [trailSkin]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.archStyle, archStyle);
+  }, [archStyle]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.archLighting, archLighting);
+  }, [archLighting]);
 
   useEffect(() => {
     saveJson(STORAGE_KEYS.visitedLandmarks, visitedLandmarkIds);
@@ -2382,6 +2409,8 @@ export function App() {
         rainbowTrailsEnabled={rainbowTrailsEnabled}
         trailSkin={trailSkin}
         showLandmarks={showLandmarks}
+        archStyle={archStyle}
+        archLighting={archLighting}
         visitedLandmarkIds={visitedLandmarkIds}
         isPlacingWish={isPlacingWish}
         isSimWalk={isSimWalk}
@@ -2656,6 +2685,8 @@ export function App() {
         }}
         autoDayNightMap={autoDayNightMap}
         showLandmarks={showLandmarks}
+        archStyle={archStyle}
+        archLighting={archLighting}
         rainbowTrailsEnabled={rainbowTrailsEnabled}
         trailSkin={trailSkin}
         onToggleAutoDayNightMap={(next) => {
@@ -2664,8 +2695,26 @@ export function App() {
         }}
         onToggleShowLandmarks={(next) => {
           setShowLandmarks(next);
-          showToast(next ? '已显示微缩地标与高校建筑 🗼' : '已隐藏微缩地标');
+          showToast(next ? '已显示 3D 建筑地标与高校建筑 🏛️' : '已隐藏地标建筑');
         }}
+        onSelectArchStyle={(style) => {
+          setArchStyle(style);
+          setShowLandmarks(true);
+          const meta = getArchStyleMeta(style);
+          showToast(`已切换建筑风格：${meta.code}. ${meta.name}`);
+        }}
+        onSelectArchLighting={(lighting) => {
+          setArchLighting(lighting);
+          const labelMap: Record<ArchLightingId, string> = {
+            auto: '自动（随昼夜切换）',
+            dawn: '清晨',
+            day: '白天',
+            dusk: '黄昏',
+            night: '夜晚',
+          };
+          showToast(`建筑天光已设为：${labelMap[lighting]}`);
+        }}
+        onOpenLandmarkLab={() => setShowLandmarkLab(true)}
         onToggleRainbowTrails={(next) => {
           setRainbowTrailsEnabled(next);
           showToast(next ? '已开启艺术拖尾效果 ✨' : '已关闭艺术拖尾效果');
@@ -2680,8 +2729,12 @@ export function App() {
         onOpenTrailLab={() => setShowTrailLab(true)}
         onFlyToLandmark={(lm) => {
           setShowLandmarks(true);
-          flyTo(lm.coord, 14.8);
-          showToast(`已飞往「${lm.name}」${lm.kind === 'university' ? '🎓' : '🗼'}`);
+          if (lm.id === 'lm-pingan-fc') {
+            flyTo({ lat: lm.coord.lat + 0.0022, lng: lm.coord.lng }, 15.0, 54);
+          } else {
+            flyTo(lm.coord, 14.8);
+          }
+          showToast(`已飞往「${lm.name}」${lm.kind === 'university' ? '🎓' : lm.id === 'lm-pingan-fc' ? '🏛️' : '🗼'}`);
         }}
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
@@ -2880,8 +2933,30 @@ export function App() {
         />
       )}
 
+      {showLandmarkLab && (
+        <LandmarkDesignLab
+          currentStyle={archStyle}
+          onApplyStyle={(style) => {
+            setArchStyle(style);
+            setShowLandmarks(true);
+            const meta = getArchStyleMeta(style);
+            showToast(`已应用建筑风格：${meta.code}. ${meta.name}`);
+          }}
+          onExit={() => {
+            setShowLandmarkLab(false);
+            if (typeof window !== 'undefined' && window.location.search.includes('lab=landmarks')) {
+              try {
+                window.history.replaceState({}, '', `${window.location.origin}${window.location.pathname}`);
+              } catch {
+                // Ignore history error
+              }
+            }
+          }}
+        />
+      )}
+
       <AchievementBanner
-        achievement={showTrailLab ? null : activeAchievementToast}
+        achievement={showTrailLab || showLandmarkLab ? null : activeAchievementToast}
         onDismiss={() => setActiveAchievementToast(null)}
       />
 

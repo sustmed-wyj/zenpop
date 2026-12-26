@@ -37,6 +37,13 @@ import { buildIosShortcutGuide } from '../utils/iosShortcut';
 import { getFeaturedLandmarks, type MapLandmark } from '../utils/landmarks';
 import { TRAIL_SKIN_META, type TrailSkinId } from '../trails/types';
 import {
+  ARCH_LIGHTING_META,
+  ARCH_STYLE_META,
+  type ArchLightingId,
+  type ArchStyleId,
+} from '../landmarks3d/types';
+import { PING_AN_ASSET } from '../landmarks3d/pingAnTower';
+import {
   KEEP_ALIVE_INTERVALS,
   openAndroidBatterySettings,
 } from '../services/backgroundLocation';
@@ -58,6 +65,8 @@ interface SettingsModalProps {
   geofenceAlertsEnabled: boolean;
   autoDayNightMap: boolean;
   showLandmarks: boolean;
+  archStyle: ArchStyleId;
+  archLighting: ArchLightingId;
   rainbowTrailsEnabled: boolean;
   trailSkin: TrailSkinId;
   onClose: () => void;
@@ -72,6 +81,9 @@ interface SettingsModalProps {
   onToggleGeofenceAlerts: (next: boolean) => void;
   onToggleAutoDayNightMap: (next: boolean) => void;
   onToggleShowLandmarks: (next: boolean) => void;
+  onSelectArchStyle: (style: ArchStyleId) => void;
+  onSelectArchLighting: (lighting: ArchLightingId) => void;
+  onOpenLandmarkLab: () => void;
   onToggleRainbowTrails: (next: boolean) => void;
   onSelectTrailSkin: (skin: TrailSkinId) => void;
   onOpenTrailLab: () => void;
@@ -107,6 +119,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   geofenceAlertsEnabled,
   autoDayNightMap,
   showLandmarks,
+  archStyle,
+  archLighting,
   rainbowTrailsEnabled,
   trailSkin,
   onClose,
@@ -121,6 +135,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToggleGeofenceAlerts,
   onToggleAutoDayNightMap,
   onToggleShowLandmarks,
+  onSelectArchStyle,
+  onSelectArchLighting,
+  onOpenLandmarkLab,
   onToggleRainbowTrails,
   onSelectTrailSkin,
   onOpenTrailLab,
@@ -988,26 +1005,105 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </button>
               </div>
 
-              <div className="flex items-center justify-between gap-2 pt-1">
-                <div>
-                  <div className="text-xs font-bold text-white">🗼 地图微缩地标与高校建筑</div>
-                  <div className="text-[10px] text-slate-300/90">
-                    显示东方明珠、广州塔、山西大学、南科大等 24 座建筑
+              <div className="space-y-2 pt-1">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-white">🏛️ 3D 建筑印象地标（深圳平安金融中心首发）</div>
+                    <div className="text-[10px] text-slate-300/90">
+                      真实三维几何 · 微缩结构 × 北欧极简 × 四时印象光影
+                    </div>
                   </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onToggleShowLandmarks(!showLandmarks)}
-                  className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
-                    showLandmarks ? 'bg-fuchsia-500' : 'bg-white/20'
-                  }`}
-                >
-                  <div
-                    className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                      showLandmarks ? 'translate-x-5' : 'translate-x-0'
+                  <button
+                    type="button"
+                    onClick={() => onToggleShowLandmarks(!showLandmarks)}
+                    className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
+                      showLandmarks ? 'bg-[#a59985]' : 'bg-white/20'
                     }`}
-                  />
-                </button>
+                  >
+                    <div
+                      className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                        showLandmarks ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  {ARCH_STYLE_META.map((m) => {
+                    const active = archStyle === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => onSelectArchStyle(m.id)}
+                        className={`rounded-xl border px-2 py-1.5 text-left transition ${
+                          active
+                            ? 'border-[#dfd3be] bg-white/15 text-[#f7f4ee]'
+                            : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="h-3 w-3 shrink-0 rounded-full border border-white/30"
+                            style={{ background: m.swatch }}
+                          />
+                          <span className="truncate text-[10px] font-bold">
+                            {m.code}. {m.name}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center gap-1">
+                  {ARCH_LIGHTING_META.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onSelectArchLighting(opt.id)}
+                      className={`flex-1 rounded-lg border py-1 text-[10px] font-semibold transition ${
+                        archLighting === opt.id
+                          ? 'border-[#dfd3be]/80 bg-[#dfd3be]/20 text-[#f7f4ee]'
+                          : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenLandmarkLab();
+                    }}
+                    className="rounded-xl border border-[#dfd3be]/45 bg-[#dfd3be]/18 py-2 text-[10px] font-bold text-[#f4f1ea] hover:bg-[#dfd3be]/28"
+                  >
+                    3D 实验室（A/B/C 对比）→
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onFlyToLandmark({
+                        id: PING_AN_ASSET.landmarkId,
+                        name: PING_AN_ASSET.name,
+                        city: PING_AN_ASSET.city,
+                        kind: 'landmark',
+                        artId: 'pingan_fc',
+                        coord: PING_AN_ASSET.coord,
+                        tagline: '599.1m · KPF 建筑微缩三维模型',
+                        accent: '#8ea4bc',
+                      });
+                    }}
+                    className="rounded-xl border border-white/15 bg-white/8 py-2 text-[10px] font-bold text-slate-200 hover:bg-white/15"
+                  >
+                    飞往平安金融中心 3D
+                  </button>
+                </div>
               </div>
 
               <div className="space-y-2 pt-1">

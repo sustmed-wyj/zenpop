@@ -32,6 +32,15 @@ import {
   type TrailSkinId,
 } from '../trails/types';
 import { pickPaletteForId } from '../trails/palettes';
+import {
+  type ArchLightingId,
+  type ArchStyleId,
+} from '../landmarks3d/types';
+import {
+  ARCHITECTURAL_ASSETS,
+  ARCHITECTURAL_LANDMARK_IDS,
+} from '../landmarks3d/pingAnTower';
+import { ArchitecturalLandmarkLayer } from '../landmarks3d/customLayer';
 
 interface ZenMapProps {
   mapStyle: MapStyleId;
@@ -52,6 +61,8 @@ interface ZenMapProps {
   rainbowTrailsEnabled: boolean;
   trailSkin: TrailSkinId;
   showLandmarks: boolean;
+  archStyle?: ArchStyleId;
+  archLighting?: ArchLightingId;
   visitedLandmarkIds: string[];
   isPlacingWish: boolean;
   isSimWalk: boolean;
@@ -67,7 +78,7 @@ interface ZenMapProps {
   getFriendScreenPosRef: React.MutableRefObject<((friendId: string) => { x: number; y: number } | null) | null>;
 }
 
-function buildMapStyleSpec(styleId: MapStyleId): StyleSpecification {
+export function buildMapStyleSpec(styleId: MapStyleId): StyleSpecification {
   if (styleId === 'amap-satellite') {
     return {
       version: 8,
@@ -414,6 +425,8 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   rainbowTrailsEnabled,
   trailSkin,
   showLandmarks,
+  archStyle = 'architectural-impressionism',
+  archLighting = 'auto',
   visitedLandmarkIds,
   isPlacingWish,
   isSimWalk,
@@ -432,6 +445,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   const fogCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const trailLayerRef = useRef<HTMLDivElement | null>(null);
   const trailEngineRef = useRef<ArtTrailEngine | null>(null);
+  const archLayerRef = useRef<ArchitecturalLandmarkLayer | null>(null);
   const friendStoppedAtRef = useRef<Record<string, number>>({});
   const friendMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
   const photoMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
@@ -461,6 +475,9 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     friendTrails,
     rainbowTrailsEnabled,
     trailSkin,
+    showLandmarks,
+    archStyle,
+    archLighting,
     isPlacingWish,
     isSimWalk,
     onSelectFriend,
@@ -483,6 +500,9 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     friendTrails,
     rainbowTrailsEnabled,
     trailSkin,
+    showLandmarks,
+    archStyle,
+    archLighting,
     isPlacingWish,
     isSimWalk,
     onSelectFriend,
@@ -925,6 +945,30 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     trailLayerRef.current = trailLayer;
     trailEngineRef.current = new ArtTrailEngine(trailLayer);
 
+    const archLayer = new ArchitecturalLandmarkLayer(ARCHITECTURAL_ASSETS, {
+      styleId: latestRef.current.archStyle,
+      lightingId: latestRef.current.archLighting,
+      mapStyle: latestRef.current.mapStyle,
+      visible: latestRef.current.showLandmarks,
+    });
+    archLayerRef.current = archLayer;
+
+    const ensureArchLayerAttached = () => {
+      if (!map.getLayer(archLayer.id)) {
+        try {
+          map.addLayer(archLayer);
+        } catch {
+          // Ignore if style is still switching
+        }
+      }
+      archLayer.updateConfig({
+        styleId: latestRef.current.archStyle,
+        lightingId: latestRef.current.archLighting,
+        mapStyle: latestRef.current.mapStyle,
+        visible: latestRef.current.showLandmarks,
+      });
+    };
+
     const syncLandmarkZoomClass = () => {
       const wrapEl = wrapperRef.current;
       if (!wrapEl) return;
@@ -932,11 +976,16 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     };
 
     map.on('load', () => {
+      ensureArchLayerAttached();
       syncOverlays();
       drawFog();
       drawTrails();
       syncLandmarkZoomClass();
       onMapReady?.();
+    });
+
+    map.on('style.load', () => {
+      ensureArchLayerAttached();
     });
 
     map.on('styledata', () => {
@@ -996,6 +1045,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
       fogCanvas.remove();
       trailEngineRef.current?.dispose();
       trailEngineRef.current = null;
+      archLayerRef.current = null;
       trailLayer.remove();
       map.remove();
       mapRef.current = null;
@@ -1392,7 +1442,22 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     });
   }, [wishlistPins, mapStyle]);
 
+  // Sync 3D architectural landmark layer configuration
+  useEffect(() => {
+    const map = mapRef.current;
+    const layer = archLayerRef.current;
+    if (!map || !layer) return;
+    layer.updateConfig({
+      styleId: archStyle,
+      lightingId: archLighting,
+      mapStyle,
+      visible: showLandmarks,
+    });
+    map.triggerRepaint();
+  }, [archStyle, archLighting, mapStyle, showLandmarks]);
+
   // Render miniature illustrated SVG landmarks & universities (bare outer marker root, z=4 below avatars!)
+  // For landmarks upgraded to real 3D WebGL geometry, show only a restrained clickable ground label pill.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -1407,7 +1472,15 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     MAP_LANDMARKS.forEach((lm) => {
       const p = toMapCoord(lm.coord, mapStyle);
       const isVisited = visitedSet.has(lm.id);
-      const html = `
+      const is3D = ARCHITECTURAL_LANDMARK_IDS.has(lm.id);
+      const html = is3D
+        ? `
+        <div class="zen-landmark-inner zen-landmark-3d">
+          <div class="zen-landmark-3d-dot"></div>
+          <div class="zen-landmark-3d-label">${escapeHtml(lm.name)}${isVisited ? ' ✓' : ''}</div>
+        </div>
+      `
+        : `
         <div class="zen-landmark-inner">
           <div class="zen-landmark-svg">${renderLandmarkSvg(lm.artId)}</div>
           <div class="zen-landmark-label">${lm.kind === 'university' ? '🎓 ' : ''}${escapeHtml(lm.name)}${isVisited ? ' ✅' : ''}</div>
@@ -1417,7 +1490,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
       if (existing) {
         existing.setLngLat([p.lng, p.lat]);
         const el = existing.getElement() as HTMLDivElement;
-        const key = `${isVisited ? '1' : '0'}`;
+        const key = `${isVisited ? '1' : '0'}:${is3D ? '3d' : '2d'}`;
         if (el.dataset.visitedKey !== key) {
           el.dataset.visitedKey = key;
           el.innerHTML = html;
@@ -1426,7 +1499,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
       }
       const el = document.createElement('div');
       el.className = 'zen-marker-root';
-      el.dataset.visitedKey = `${isVisited ? '1' : '0'}`;
+      el.dataset.visitedKey = `${isVisited ? '1' : '0'}:${is3D ? '3d' : '2d'}`;
       el.innerHTML = html;
       el.addEventListener('click', (e) => {
         e.stopPropagation();

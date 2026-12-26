@@ -38,6 +38,14 @@ import { curl2D, fbm2D, simplex2D } from '../../trails/noise';
 import { evalThinFilmColor } from '../../trails/palettes';
 import { buildTrailSamples } from '../../trails/geometry';
 import { DEFAULT_TRAIL_PARAMS } from '../../trails/types';
+import { PING_AN_ASSET } from '../../landmarks3d/pingAnTower';
+import { getArchLightingConfig, resolveAutoTimeOfDay } from '../../landmarks3d/lighting';
+import { selectArchLod } from '../../landmarks3d/customLayer';
+import {
+  ARCH_VERTEX_STRIDE_FLOATS,
+  type ArchStyleId,
+  type ArchTimeOfDay,
+} from '../../landmarks3d/types';
 import { addVisitedPoint, computeFogStats, coordToCellKey } from '../../services/fogOfWar';
 import { CITY_PRESETS } from '../../services/simulation';
 import { buildPublishableLocation } from '../../services/syncService';
@@ -835,5 +843,73 @@ describe('generative art trail math & geometry', () => {
 
     const gone = buildTrailSamples('u1', curve, 90, 0, 5.0, 1.0, DEFAULT_TRAIL_PARAMS);
     expect(gone).toHaveLength(0);
+  });
+});
+
+describe('3D architectural landmarks (Ping An Finance Centre)', () => {
+  it('generates valid indexed WebGL1 meshes with escalating LOD detail and exact 599.1m height', () => {
+    const far = PING_AN_ASSET.buildLod('far');
+    const mid = PING_AN_ASSET.buildLod('mid');
+    const near = PING_AN_ASSET.buildLod('near');
+
+    expect(far.solid.triangleCount).toBeGreaterThan(20);
+    expect(mid.solid.triangleCount).toBeGreaterThan(far.solid.triangleCount);
+    expect(near.solid.triangleCount).toBeGreaterThan(mid.solid.triangleCount);
+
+    let maxZ = -Infinity;
+    for (const bundle of [far, mid, near]) {
+      expect(bundle.solid.vertexCount).toBeLessThan(65535);
+      for (let i = 0; i < bundle.solid.indices.length; i++) {
+        expect(bundle.solid.indices[i]).toBeLessThan(bundle.solid.vertexCount);
+      }
+      for (let v = 0; v < bundle.solid.vertexCount; v++) {
+        const off = v * ARCH_VERTEX_STRIDE_FLOATS;
+        const z = bundle.solid.vertices[off + 2];
+        if (z > maxZ) maxZ = z;
+        const nx = bundle.solid.vertices[off + 3];
+        const ny = bundle.solid.vertices[off + 4];
+        const nz = bundle.solid.vertices[off + 5];
+        const nLen = Math.hypot(nx, ny, nz);
+        expect(nLen).toBeGreaterThan(0.95);
+        expect(nLen).toBeLessThan(1.05);
+      }
+    }
+    expect(maxZ).toBeCloseTo(599.1, 1);
+
+    expect(selectArchLod(11.0)).toBe('far');
+    expect(selectArchLod(13.5)).toBe('mid');
+    expect(selectArchLod(15.5)).toBe('near');
+  });
+
+  it('produces valid low-saturation lighting configs across all 3 styles and 4 times of day', () => {
+    const styles: ArchStyleId[] = ['miniaturism', 'scandi-minimal', 'architectural-impressionism'];
+    const tods: ArchTimeOfDay[] = ['dawn', 'day', 'dusk', 'night'];
+    for (const s of styles) {
+      for (const t of tods) {
+        const cfg = getArchLightingConfig(s, t);
+        for (const rgb of [
+          cfg.sunColor,
+          cfg.shadowColor,
+          cfg.skyColor,
+          cfg.matGlass,
+          cfg.matSteel,
+          cfg.matConcrete,
+        ]) {
+          for (const ch of rgb) {
+            expect(ch).toBeGreaterThanOrEqual(0);
+            expect(ch).toBeLessThanOrEqual(1);
+          }
+        }
+        if (t === 'day') expect(cfg.nightWindowStrength).toBe(0);
+        if (t === 'night') expect(cfg.nightWindowStrength).toBeGreaterThan(0.5);
+      }
+    }
+
+    const imprDusk = getArchLightingConfig('architectural-impressionism', 'dusk');
+    // Warm sunlit key (red > blue) vs cool blue-violet shadow (blue > red)
+    expect(imprDusk.sunColor[0]).toBeGreaterThan(imprDusk.sunColor[2]);
+    expect(imprDusk.shadowColor[2]).toBeGreaterThan(imprDusk.shadowColor[0]);
+    expect(resolveAutoTimeOfDay(true)).toBe('night');
+    expect(resolveAutoTimeOfDay(false)).toBe('day');
   });
 });
