@@ -31,6 +31,7 @@ export const CHINA_CITIES: ChinaCityDef[] = [
   { id: 'dalian', name: '大连', province: '辽宁', emoji: '🌊', coord: { lat: 38.914, lng: 121.6147 } },
   { id: 'shenyang', name: '沈阳', province: '辽宁', emoji: '🏰', coord: { lat: 41.8057, lng: 123.4315 } },
   { id: 'harbin', name: '哈尔滨', province: '黑龙江', emoji: '❄️', coord: { lat: 45.8038, lng: 126.5349 } },
+  { id: 'taiyuan', name: '太原', province: '山西', emoji: '🏯', coord: { lat: 37.8706, lng: 112.5489 } },
   { id: 'zhengzhou', name: '郑州', province: '河南', emoji: '🏙️', coord: { lat: 34.7466, lng: 113.6253 } },
   { id: 'hefei', name: '合肥', province: '安徽', emoji: '🌿', coord: { lat: 31.8206, lng: 117.2272 } },
   { id: 'ningbo', name: '宁波', province: '浙江', emoji: '⚓', coord: { lat: 29.8683, lng: 121.544 } },

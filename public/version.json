@@ -1,6 +1,6 @@
 {
-  "version": "1.4.0",
+  "version": "1.5.0",
   "buildDate": "2026-12-27",
   "apkUrl": "https://github.com/sustmed-wyj/zenpop/releases/latest/download/ZenPop.apk",
-  "notes": "修复晴夜误打雷、新增安卓桌面小组件、移动流光拖尾、15秒语音条与黑胶听歌"
+  "notes": "新增24座手绘微缩地标与山西大学/南科大/福医大/集美大学高校地标及实地打卡"
 }

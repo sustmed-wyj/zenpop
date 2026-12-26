@@ -24,6 +24,7 @@ import {
 import { resolveVisibleLocation } from '../utils/privacy';
 import { escapeHtml } from '../utils/avatar';
 import { getMoodMeta } from '../utils/moods';
+import { MAP_LANDMARKS, type MapLandmark, renderLandmarkSvg } from '../utils/landmarks';
 
 interface ZenMapProps {
   mapStyle: MapStyleId;
@@ -41,6 +42,8 @@ interface ZenMapProps {
   hangout: HangoutSession | null;
   wishlistPins: WishlistPin[];
   friendTrails: Record<string, Array<{ lat: number; lng: number }>>;
+  showLandmarks: boolean;
+  visitedLandmarkIds: string[];
   isPlacingWish: boolean;
   isSimWalk: boolean;
   pitch3d: boolean;
@@ -48,6 +51,7 @@ interface ZenMapProps {
   onSelectFriend: (friendId: string | null) => void;
   onSelectPhoto: (moment: PhotoMoment) => void;
   onSelectWishlistPin: (pin: WishlistPin) => void;
+  onSelectLandmark: (landmark: MapLandmark) => void;
   onMapClickCoord: (wgsCoord: LatLng) => void;
   onMapReady?: () => void;
   onTileFallback?: () => void;
@@ -397,6 +401,8 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   hangout,
   wishlistPins,
   friendTrails,
+  showLandmarks,
+  visitedLandmarkIds,
   isPlacingWish,
   isSimWalk,
   pitch3d,
@@ -404,6 +410,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   onSelectFriend,
   onSelectPhoto,
   onSelectWishlistPin,
+  onSelectLandmark,
   onMapClickCoord,
   onMapReady,
   getFriendScreenPosRef,
@@ -414,6 +421,8 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   const friendMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
   const photoMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
   const wishlistMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
+  const landmarkMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
   const meMarkerRef = useRef<maplibregl.Marker | null>(null);
   const ghostMarkerRef = useRef<maplibregl.Marker | null>(null);
   const distBadgeMarkerRef = useRef<maplibregl.Marker | null>(null);
@@ -440,6 +449,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     onSelectFriend,
     onSelectPhoto,
     onSelectWishlistPin,
+    onSelectLandmark,
     onMapClickCoord,
   });
   latestRef.current = {
@@ -459,6 +469,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     onSelectFriend,
     onSelectPhoto,
     onSelectWishlistPin,
+    onSelectLandmark,
     onMapClickCoord,
   };
 
@@ -842,9 +853,16 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     map.getCanvasContainer().appendChild(fogCanvas);
     fogCanvasRef.current = fogCanvas;
 
+    const syncLandmarkZoomClass = () => {
+      const wrapEl = wrapperRef.current;
+      if (!wrapEl) return;
+      wrapEl.classList.toggle('zen-hide-landmarks', map.getZoom() < 9.5);
+    };
+
     map.on('load', () => {
       syncOverlays();
       drawFog();
+      syncLandmarkZoomClass();
       onMapReady?.();
     });
 
@@ -854,7 +872,10 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     });
 
     map.on('move', drawFog);
-    map.on('zoom', drawFog);
+    map.on('zoom', () => {
+      drawFog();
+      syncLandmarkZoomClass();
+    });
     map.on('resize', drawFog);
 
     map.on('click', (e) => {
@@ -875,6 +896,8 @@ export const ZenMap: React.FC<ZenMapProps> = ({
       photoMarkersRef.current.clear();
       wishlistMarkersRef.current.forEach((m) => m.remove());
       wishlistMarkersRef.current.clear();
+      landmarkMarkersRef.current.forEach((m) => m.remove());
+      landmarkMarkersRef.current.clear();
       pingMarkersRef.current.forEach((m) => m.remove());
       pingMarkersRef.current.clear();
       meMarkerRef.current?.remove();
@@ -1283,6 +1306,54 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     });
   }, [wishlistPins, mapStyle]);
 
+  // Render miniature illustrated SVG landmarks & universities (bare outer marker root, z=4 below avatars!)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (!showLandmarks) {
+      landmarkMarkersRef.current.forEach((m) => m.remove());
+      landmarkMarkersRef.current.clear();
+      return;
+    }
+
+    const visitedSet = new Set(visitedLandmarkIds);
+    MAP_LANDMARKS.forEach((lm) => {
+      const p = toMapCoord(lm.coord, mapStyle);
+      const isVisited = visitedSet.has(lm.id);
+      const html = `
+        <div class="zen-landmark-inner">
+          <div class="zen-landmark-svg">${renderLandmarkSvg(lm.artId)}</div>
+          <div class="zen-landmark-label">${lm.kind === 'university' ? '🎓 ' : ''}${escapeHtml(lm.name)}${isVisited ? ' ✅' : ''}</div>
+        </div>
+      `;
+      const existing = landmarkMarkersRef.current.get(lm.id);
+      if (existing) {
+        existing.setLngLat([p.lng, p.lat]);
+        const el = existing.getElement() as HTMLDivElement;
+        const key = `${isVisited ? '1' : '0'}`;
+        if (el.dataset.visitedKey !== key) {
+          el.dataset.visitedKey = key;
+          el.innerHTML = html;
+        }
+        return;
+      }
+      const el = document.createElement('div');
+      el.className = 'zen-marker-root';
+      el.dataset.visitedKey = `${isVisited ? '1' : '0'}`;
+      el.innerHTML = html;
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        latestRef.current.onSelectLandmark(lm);
+      });
+      const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+        .setLngLat([p.lng, p.lat])
+        .addTo(map);
+      marker.getElement().classList.add('zen-marker-landmark');
+      landmarkMarkersRef.current.set(lm.id, marker);
+    });
+  }, [showLandmarks, visitedLandmarkIds, mapStyle]);
+
   const wrapperClass =
     mapStyle === 'amap-dark'
       ? 'zen-map-dark'
@@ -1291,7 +1362,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
         : '';
 
   return (
-    <div className={`relative h-full w-full ${wrapperClass}`}>
+    <div ref={wrapperRef} className={`relative h-full w-full ${wrapperClass}`}>
       <div
         ref={containerRef}
         className={`h-full w-full ${isSimWalk || isPlacingWish ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}`}

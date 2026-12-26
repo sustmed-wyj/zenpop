@@ -34,6 +34,7 @@ import { formatDuration } from '../utils/coordTransform';
 import { PLACE_PRESETS } from '../utils/places';
 import { buildInviteUrl, decodeInviteCode, encodeInviteCode } from '../utils/invite';
 import { buildIosShortcutGuide } from '../utils/iosShortcut';
+import { getFeaturedLandmarks, type MapLandmark } from '../utils/landmarks';
 import {
   KEEP_ALIVE_INTERVALS,
   openAndroidBatterySettings,
@@ -55,6 +56,7 @@ interface SettingsModalProps {
   weatherFxEnabled: boolean;
   geofenceAlertsEnabled: boolean;
   autoDayNightMap: boolean;
+  showLandmarks: boolean;
   onClose: () => void;
   onSelectCity: (city: CityPreset) => void;
   onToggleRealGps: (next: boolean) => void;
@@ -66,6 +68,8 @@ interface SettingsModalProps {
   onToggleWeatherFx: (next: boolean) => void;
   onToggleGeofenceAlerts: (next: boolean) => void;
   onToggleAutoDayNightMap: (next: boolean) => void;
+  onToggleShowLandmarks: (next: boolean) => void;
+  onFlyToLandmark: (landmark: MapLandmark) => void;
   onExportBackup: () => void;
   onImportBackup: (jsonText: string) => void;
   onCheckUpdate: () => Promise<void>;
@@ -96,6 +100,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   weatherFxEnabled,
   geofenceAlertsEnabled,
   autoDayNightMap,
+  showLandmarks,
   onClose,
   onSelectCity,
   onToggleRealGps,
@@ -107,6 +112,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToggleWeatherFx,
   onToggleGeofenceAlerts,
   onToggleAutoDayNightMap,
+  onToggleShowLandmarks,
+  onFlyToLandmark,
   onExportBackup,
   onImportBackup,
   onCheckUpdate,
@@ -739,6 +746,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </div>
 
+            {/* Featured Universities & Iconic Landmarks Quick Fly-To */}
+            <div className="rounded-2xl border border-fuchsia-400/25 bg-fuchsia-500/10 p-3">
+              <div className="mb-1.5 text-xs font-black text-fuchsia-100">
+                🎓 专属高校 & 经典地标直达
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {getFeaturedLandmarks().map((lm) => (
+                  <button
+                    key={lm.id}
+                    type="button"
+                    onClick={() => {
+                      onFlyToLandmark(lm);
+                      onClose();
+                    }}
+                    className="flex items-center gap-1 rounded-xl border border-white/15 bg-white/10 px-2.5 py-2 text-left text-[11px] font-bold text-white hover:bg-fuchsia-500/30"
+                  >
+                    <span>{lm.kind === 'university' ? '🎓' : '🗼'}</span>
+                    <span className="truncate">{lm.name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="rounded-2xl bg-white/5 p-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
@@ -942,6 +972,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div
                     className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
                       autoDayNightMap ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <div>
+                  <div className="text-xs font-bold text-white">🗼 地图微缩地标与高校建筑</div>
+                  <div className="text-[10px] text-slate-300/90">
+                    显示东方明珠、广州塔、山西大学、南科大等 24 座建筑
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onToggleShowLandmarks(!showLandmarks)}
+                  className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
+                    showLandmarks ? 'bg-fuchsia-500' : 'bg-white/20'
+                  }`}
+                >
+                  <div
+                    className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                      showLandmarks ? 'translate-x-5' : 'translate-x-0'
                     }`}
                   />
                 </button>

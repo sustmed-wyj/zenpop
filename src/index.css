@@ -572,3 +572,49 @@
   display: inline-block;
   animation: zen-vinyl-spin 3.2s linear infinite;
 }
+
+/* Miniature illustrated landmark & university pins (always below avatar markers z=5..12) */
+.maplibregl-marker.zen-marker-landmark {
+  z-index: 4;
+}
+
+.zen-hide-landmarks .maplibregl-marker.zen-marker-landmark {
+  display: none;
+}
+
+.zen-landmark-inner {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: pointer;
+  transform-origin: center bottom;
+  transition: transform 0.2s cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+
+.zen-landmark-inner:hover {
+  transform: scale(1.12);
+}
+
+.zen-landmark-svg {
+  width: 54px;
+  height: 54px;
+  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.38));
+}
+
+.zen-map-dark .zen-landmark-svg {
+  filter: drop-shadow(0 0 10px rgba(236, 72, 153, 0.55)) drop-shadow(0 6px 12px rgba(0, 0, 0, 0.55));
+}
+
+.zen-landmark-label {
+  margin-top: -2px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: #f8fafc;
+  font-size: 9px;
+  font-weight: 800;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}

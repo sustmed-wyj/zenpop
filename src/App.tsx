@@ -19,6 +19,7 @@ import { AchievementBanner } from './components/AchievementBanner';
 import { MidpointCard } from './components/MidpointCard';
 import { WishlistModal } from './components/WishlistModal';
 import { HeartbeatOverlay, IncomingHeartbeatPulse } from './components/HeartbeatOverlay';
+import { LandmarkModal } from './components/LandmarkModal';
 import type {
   BackgroundKeepAliveMode,
   BackgroundStatus,
@@ -78,6 +79,7 @@ import { parseBackup, serializeBackup } from './utils/backup';
 import { checkForAppUpdate } from './services/updateService';
 import { mergeCoupleRoomState, pickNearestCountdown } from './utils/roomState';
 import { type TrailPoint, updateFriendTrails } from './utils/trails';
+import { findNearbyLandmarks, type MapLandmark } from './utils/landmarks';
 import {
   type SecretAchievementDef,
   unlockAchievementIfNew,
@@ -143,6 +145,8 @@ const STORAGE_KEYS = {
   countdowns: 'zenpop:countdowns',
   autoDayNightMap: 'zenpop:autoDayNightMap',
   nowPlaying: 'zenpop:nowPlaying',
+  showLandmarks: 'zenpop:showLandmarks',
+  visitedLandmarks: 'zenpop:visitedLandmarks',
 };
 
 function loadTabProfile(): UserProfile | null {
@@ -269,6 +273,9 @@ export function App() {
   const [countdowns, setCountdowns] = useState<CountdownEvent[]>([]);
   const [autoDayNightMap, setAutoDayNightMap] = useState(false);
   const [friendTrails, setFriendTrails] = useState<Record<string, TrailPoint[]>>({});
+  const [showLandmarks, setShowLandmarks] = useState(true);
+  const [visitedLandmarkIds, setVisitedLandmarkIds] = useState<string[]>([]);
+  const [activeLandmark, setActiveLandmark] = useState<MapLandmark | null>(null);
   const lastPeekSentRef = useRef<Record<string, number>>({});
   const heartbeatSeqRef = useRef(1);
   const lastGoodGpsRef = useRef<{ coord: LatLng; timestampMs: number } | null>(null);
@@ -452,6 +459,8 @@ export function App() {
         storedCountdowns,
         storedAutoDayNight,
         storedNowPlaying,
+        storedShowLandmarks,
+        storedVisitedLandmarks,
       ] = await Promise.all([
         loadJson<string | null>(STORAGE_KEYS.cityId, null),
         loadJson<MapStyleId | null>(STORAGE_KEYS.mapStyle, null),
@@ -479,11 +488,17 @@ export function App() {
         loadJson<CountdownEvent[] | null>(STORAGE_KEYS.countdowns, null),
         loadJson<boolean>(STORAGE_KEYS.autoDayNightMap, false),
         loadJson<NowPlayingInfo | null>(STORAGE_KEYS.nowPlaying, null),
+        loadJson<boolean>(STORAGE_KEYS.showLandmarks, true),
+        loadJson<string[] | null>(STORAGE_KEYS.visitedLandmarks, null),
       ]);
       if (!alive) return;
       if (storedCountdowns && Array.isArray(storedCountdowns)) setCountdowns(storedCountdowns);
       setAutoDayNightMap(Boolean(storedAutoDayNight));
       if (storedNowPlaying?.title) setUser((u) => ({ ...u, nowPlaying: storedNowPlaying }));
+      setShowLandmarks(storedShowLandmarks !== false);
+      if (storedVisitedLandmarks && Array.isArray(storedVisitedLandmarks)) {
+        setVisitedLandmarkIds(storedVisitedLandmarks);
+      }
       roomStateHydratedRef.current = true;
       if (storedWishlist && Array.isArray(storedWishlist)) setWishlistPins(storedWishlist);
       if (storedCities && Array.isArray(storedCities)) {
@@ -725,6 +740,27 @@ export function App() {
   useEffect(() => {
     saveJson(STORAGE_KEYS.nowPlaying, user.nowPlaying ?? null);
   }, [user.nowPlaying]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.showLandmarks, showLandmarks);
+  }, [showLandmarks]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.visitedLandmarks, visitedLandmarkIds);
+  }, [visitedLandmarkIds]);
+
+  // Automatic 300m landmark & university check-in
+  useEffect(() => {
+    const nearby = findNearbyLandmarks(user.coord, 300);
+    if (nearby.length === 0) return;
+    setVisitedLandmarkIds((prev) => {
+      const missing = nearby.filter((lm) => !prev.includes(lm.id));
+      if (missing.length === 0) return prev;
+      playBump();
+      showToast(`🎉 已实地打卡地标「${missing[0].name}」✅`);
+      return [...prev, ...missing.map((m) => m.id)];
+    });
+  }, [user.coord.lat, user.coord.lng, showToast]);
 
   // Update short neon motion trails behind moving friends
   useEffect(() => {
@@ -2315,6 +2351,8 @@ export function App() {
         hangout={activeHangout}
         wishlistPins={wishlistPins}
         friendTrails={friendTrails}
+        showLandmarks={showLandmarks}
+        visitedLandmarkIds={visitedLandmarkIds}
         isPlacingWish={isPlacingWish}
         isSimWalk={isSimWalk}
         pitch3d={pitch3d}
@@ -2329,6 +2367,10 @@ export function App() {
           setPendingWishCoord(null);
           setShowWishlistModal(true);
           flyTo(pin.coord, Math.max(15, city.zoom));
+        }}
+        onSelectLandmark={(lm) => {
+          setActiveLandmark(lm);
+          flyTo(lm.coord, 14.8);
         }}
         onMapClickCoord={handleMapClickCoord}
         getFriendScreenPosRef={getFriendScreenPosRef}
@@ -2583,9 +2625,19 @@ export function App() {
           showToast(next ? '已开启安全到达 / 靠近提醒 🔔' : '已关闭电子围栏提醒');
         }}
         autoDayNightMap={autoDayNightMap}
+        showLandmarks={showLandmarks}
         onToggleAutoDayNightMap={(next) => {
           setAutoDayNightMap(next);
           showToast(next ? '已开启昼夜自动切地图 🌇' : '已关闭昼夜自动切地图');
+        }}
+        onToggleShowLandmarks={(next) => {
+          setShowLandmarks(next);
+          showToast(next ? '已显示微缩地标与高校建筑 🗼' : '已隐藏微缩地标');
+        }}
+        onFlyToLandmark={(lm) => {
+          setShowLandmarks(true);
+          flyTo(lm.coord, 14.8);
+          showToast(`已飞往「${lm.name}」${lm.kind === 'university' ? '🎓' : '🗼'}`);
         }}
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
@@ -2733,6 +2785,21 @@ export function App() {
         partnerName={selectedFriend?.name ?? realFriends[0]?.name ?? friends[0]?.name ?? null}
         onSendPulse={handleSendHeartbeatPulse}
         onClose={() => setShowHeartbeatModal(false)}
+      />
+
+      <LandmarkModal
+        landmark={activeLandmark}
+        distanceMeters={activeLandmark ? distanceMeters(user.coord, activeLandmark.coord) : 0}
+        isVisited={activeLandmark ? visitedLandmarkIds.includes(activeLandmark.id) : false}
+        onClose={() => setActiveLandmark(null)}
+        onAddToWishlist={(lm) => {
+          handleCreateWishlistPin({
+            title: lm.name,
+            category: 'travel',
+            note: lm.tagline,
+            coord: lm.coord,
+          });
+        }}
       />
 
       <IncomingHeartbeatPulse incoming={incomingHeartbeat} />

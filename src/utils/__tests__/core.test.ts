@@ -32,6 +32,7 @@ import {
 import { mapWeatherCode, wttrCodeToWmoCode } from '../../services/weatherService';
 import { classifyWeatherFx } from '../../components/WeatherFxOverlay';
 import { updateFriendTrails } from '../trails';
+import { findNearbyLandmarks, MAP_LANDMARKS, renderLandmarkSvg } from '../landmarks';
 import { addVisitedPoint, computeFogStats, coordToCellKey } from '../../services/fogOfWar';
 import { CITY_PRESETS } from '../../services/simulation';
 import { buildPublishableLocation } from '../../services/syncService';
@@ -742,5 +743,29 @@ describe('weather code normalization & motion trails', () => {
       20_000,
     );
     expect(trails.f1).toBeUndefined();
+  });
+});
+
+describe('miniature landmarks & universities', () => {
+  it('includes 24 landmarks including the 4 requested universities and iconic towers', () => {
+    expect(MAP_LANDMARKS).toHaveLength(24);
+    const names = MAP_LANDMARKS.map((l) => l.name);
+    expect(names).toContain('东方明珠塔');
+    expect(names).toContain('广州塔');
+    expect(names).toContain('山西大学');
+    expect(names).toContain('南方科技大学');
+    expect(names).toContain('福建医科大学');
+    expect(names).toContain('集美大学');
+    for (const lm of MAP_LANDMARKS) {
+      expect(renderLandmarkSvg(lm.artId)).toContain('<svg');
+    }
+  });
+
+  it('detects landmarks within 300m for automatic check-in', () => {
+    const nearPearl = findNearbyLandmarks({ lat: 31.242, lng: 121.4953 }, 300);
+    expect(nearPearl.some((l) => l.name === '东方明珠塔')).toBe(true);
+    const nearSxs = findNearbyLandmarks({ lat: 37.8002, lng: 112.5818 }, 300);
+    expect(nearSxs.some((l) => l.name === '山西大学')).toBe(true);
+    expect(findNearbyLandmarks({ lat: 31.2304, lng: 121.4737 }, 300)).toHaveLength(0);
   });
 });
