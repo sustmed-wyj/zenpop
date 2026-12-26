@@ -1,6 +1,6 @@
 {
-  "version": "1.5.0",
+  "version": "1.5.1",
   "buildDate": "2026-12-27",
   "apkUrl": "https://github.com/sustmed-wyj/zenpop/releases/latest/download/ZenPop.apk",
-  "notes": "新增24座手绘微缩地标与山西大学/南科大/福医大/集美大学高校地标及实地打卡"
+  "notes": "升级60fps彩虹猫波浪动态拖尾与闪烁星光"
 }

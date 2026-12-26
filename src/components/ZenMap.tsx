@@ -25,7 +25,7 @@ import { resolveVisibleLocation } from '../utils/privacy';
 import { escapeHtml } from '../utils/avatar';
 import { getMoodMeta } from '../utils/moods';
 import { MAP_LANDMARKS, type MapLandmark, renderLandmarkSvg } from '../utils/landmarks';
-import { drawSelectedFriendRoute, type SelectedRoute } from '../utils/trailRenderer';
+import { drawNyanCatTrails, type NyanTrailInput } from '../utils/trailRenderer';
 
 interface ZenMapProps {
   mapStyle: MapStyleId;
@@ -43,6 +43,7 @@ interface ZenMapProps {
   hangout: HangoutSession | null;
   wishlistPins: WishlistPin[];
   friendTrails: Record<string, Array<{ lat: number; lng: number }>>;
+  rainbowTrailsEnabled: boolean;
   showLandmarks: boolean;
   visitedLandmarkIds: string[];
   isPlacingWish: boolean;
@@ -403,6 +404,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   hangout,
   wishlistPins,
   friendTrails,
+  rainbowTrailsEnabled,
   showLandmarks,
   visitedLandmarkIds,
   isPlacingWish,
@@ -447,6 +449,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     replayCoord,
     midpoint,
     friendTrails,
+    rainbowTrailsEnabled,
     isPlacingWish,
     isSimWalk,
     onSelectFriend,
@@ -467,6 +470,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     replayCoord,
     midpoint,
     friendTrails,
+    rainbowTrailsEnabled,
     isPlacingWish,
     isSimWalk,
     onSelectFriend,
@@ -550,15 +554,15 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     ctx.globalCompositeOperation = 'source-over';
   };
 
-  const drawTrails = () => {
+  const drawTrails = (timeSec: number = performance.now() / 1000) => {
     const map = mapRef.current;
     const canvas = trailCanvasRef.current;
     if (!map || !canvas) return;
 
     const {
       friends: curFriends,
-      selectedFriendId: selId,
       friendTrails: trailsMap,
+      rainbowTrailsEnabled: enabled,
       mapStyle: style,
     } = latestRef.current;
     const rect = map.getContainer().getBoundingClientRect();
@@ -574,41 +578,57 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Clean main map: only draw a single crisp route line for the SELECTED moving friend
-    let route: SelectedRoute | null = null;
-    if (selId) {
-      const f = curFriends.find((x) => x.id === selId);
-      const rawPts = f ? trailsMap[f.id] : undefined;
-      if (
-        f &&
-        f.privacyMode !== 'blurred' &&
-        f.privacyMode !== 'frozen' &&
-        rawPts &&
-        rawPts.length > 0
-      ) {
-        const pts: Array<{ x: number; y: number }> = [];
-        for (const pt of rawPts) {
-          const mp = toMapCoord({ lat: pt.lat, lng: pt.lng }, style);
-          const sp = map.project([mp.lng, mp.lat]);
-          pts.push({ x: sp.x, y: sp.y });
-        }
-        const headMap = toMapCoord(f.coord, style);
-        const headScreen = map.project([headMap.lng, headMap.lat]);
-        const prevPt = pts[pts.length - 1];
-        if (!prevPt || Math.hypot(headScreen.x - prevPt.x, headScreen.y - prevPt.y) > 0.5) {
-          pts.push({ x: headScreen.x, y: headScreen.y });
-        }
-        if (pts.length >= 2) {
-          route = {
-            points: pts,
-            color: f.colorFrom || '#6366f1',
-          };
-        }
-      }
+    if (!enabled) {
+      ctx.clearRect(0, 0, rect.width, rect.height);
+      return;
     }
 
-    drawSelectedFriendRoute(ctx, rect.width, rect.height, route);
+    const inputs: NyanTrailInput[] = [];
+    for (const f of curFriends) {
+      if (f.speedKmh < 1.5) continue;
+      if (f.privacyMode === 'blurred' || f.privacyMode === 'frozen') continue;
+      const rawPts = trailsMap[f.id] ?? [];
+      const pts: Array<{ x: number; y: number }> = [];
+      for (const pt of rawPts) {
+        const mp = toMapCoord({ lat: pt.lat, lng: pt.lng }, style);
+        const sp = map.project([mp.lng, mp.lat]);
+        pts.push({ x: sp.x, y: sp.y });
+      }
+      const headMap = toMapCoord(f.coord, style);
+      const headScreen = map.project([headMap.lng, headMap.lat]);
+      const prevPt = pts[pts.length - 1];
+      if (!prevPt || Math.hypot(headScreen.x - prevPt.x, headScreen.y - prevPt.y) > 0.5) {
+        pts.push({ x: headScreen.x, y: headScreen.y });
+      }
+      inputs.push({
+        id: f.id,
+        points: pts,
+        headingDeg: f.heading,
+        speedKmh: f.speedKmh,
+      });
+    }
+
+    drawNyanCatTrails(ctx, rect.width, rect.height, inputs, timeSec);
   };
+
+  // Run 60fps Nyan Cat wave animation ONLY when enabled & at least one friend is moving
+  const hasMovingFriend =
+    rainbowTrailsEnabled &&
+    friends.some((f) => f.speedKmh >= 1.5 && f.privacyMode !== 'blurred' && f.privacyMode !== 'frozen');
+  useEffect(() => {
+    if (!hasMovingFriend) {
+      drawTrails();
+      return;
+    }
+    let rafId = 0;
+    const tick = (nowMs: number) => {
+      drawTrails(nowMs / 1000);
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasMovingFriend, rainbowTrailsEnabled]);
 
   const syncOverlays = () => {
     const map = mapRef.current;

@@ -57,6 +57,7 @@ interface SettingsModalProps {
   geofenceAlertsEnabled: boolean;
   autoDayNightMap: boolean;
   showLandmarks: boolean;
+  rainbowTrailsEnabled: boolean;
   onClose: () => void;
   onSelectCity: (city: CityPreset) => void;
   onToggleRealGps: (next: boolean) => void;
@@ -69,6 +70,7 @@ interface SettingsModalProps {
   onToggleGeofenceAlerts: (next: boolean) => void;
   onToggleAutoDayNightMap: (next: boolean) => void;
   onToggleShowLandmarks: (next: boolean) => void;
+  onToggleRainbowTrails: (next: boolean) => void;
   onFlyToLandmark: (landmark: MapLandmark) => void;
   onExportBackup: () => void;
   onImportBackup: (jsonText: string) => void;
@@ -101,6 +103,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   geofenceAlertsEnabled,
   autoDayNightMap,
   showLandmarks,
+  rainbowTrailsEnabled,
   onClose,
   onSelectCity,
   onToggleRealGps,
@@ -113,6 +116,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToggleGeofenceAlerts,
   onToggleAutoDayNightMap,
   onToggleShowLandmarks,
+  onToggleRainbowTrails,
   onFlyToLandmark,
   onExportBackup,
   onImportBackup,
@@ -994,6 +998,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div
                     className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
                       showLandmarks ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <div>
+                  <div className="text-xs font-bold text-white">🌈 彩虹猫动态拖尾特效</div>
+                  <div className="text-[10px] text-slate-300/90">
+                    好友移动时在身后实时舞动 6 色波浪彩虹与闪烁星光
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onToggleRainbowTrails(!rainbowTrailsEnabled)}
+                  className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
+                    rainbowTrailsEnabled ? 'bg-gradient-to-r from-pink-500 via-amber-400 to-sky-400' : 'bg-white/20'
+                  }`}
+                >
+                  <div
+                    className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                      rainbowTrailsEnabled ? 'translate-x-5' : 'translate-x-0'
                     }`}
                   />
                 </button>

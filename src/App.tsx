@@ -147,6 +147,7 @@ const STORAGE_KEYS = {
   nowPlaying: 'zenpop:nowPlaying',
   showLandmarks: 'zenpop:showLandmarks',
   visitedLandmarks: 'zenpop:visitedLandmarks',
+  rainbowTrailsEnabled: 'zenpop:rainbowTrailsEnabled',
 };
 
 function loadTabProfile(): UserProfile | null {
@@ -274,6 +275,7 @@ export function App() {
   const [autoDayNightMap, setAutoDayNightMap] = useState(false);
   const [friendTrails, setFriendTrails] = useState<Record<string, TrailPoint[]>>({});
   const [showLandmarks, setShowLandmarks] = useState(true);
+  const [rainbowTrailsEnabled, setRainbowTrailsEnabled] = useState(true);
   const [visitedLandmarkIds, setVisitedLandmarkIds] = useState<string[]>([]);
   const [activeLandmark, setActiveLandmark] = useState<MapLandmark | null>(null);
   const lastPeekSentRef = useRef<Record<string, number>>({});
@@ -461,6 +463,7 @@ export function App() {
         storedNowPlaying,
         storedShowLandmarks,
         storedVisitedLandmarks,
+        storedRainbowTrails,
       ] = await Promise.all([
         loadJson<string | null>(STORAGE_KEYS.cityId, null),
         loadJson<MapStyleId | null>(STORAGE_KEYS.mapStyle, null),
@@ -490,12 +493,14 @@ export function App() {
         loadJson<NowPlayingInfo | null>(STORAGE_KEYS.nowPlaying, null),
         loadJson<boolean>(STORAGE_KEYS.showLandmarks, true),
         loadJson<string[] | null>(STORAGE_KEYS.visitedLandmarks, null),
+        loadJson<boolean>(STORAGE_KEYS.rainbowTrailsEnabled, true),
       ]);
       if (!alive) return;
       if (storedCountdowns && Array.isArray(storedCountdowns)) setCountdowns(storedCountdowns);
       setAutoDayNightMap(Boolean(storedAutoDayNight));
       if (storedNowPlaying?.title) setUser((u) => ({ ...u, nowPlaying: storedNowPlaying }));
       setShowLandmarks(storedShowLandmarks !== false);
+      setRainbowTrailsEnabled(storedRainbowTrails !== false);
       if (storedVisitedLandmarks && Array.isArray(storedVisitedLandmarks)) {
         setVisitedLandmarkIds(storedVisitedLandmarks);
       }
@@ -744,6 +749,10 @@ export function App() {
   useEffect(() => {
     saveJson(STORAGE_KEYS.showLandmarks, showLandmarks);
   }, [showLandmarks]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.rainbowTrailsEnabled, rainbowTrailsEnabled);
+  }, [rainbowTrailsEnabled]);
 
   useEffect(() => {
     saveJson(STORAGE_KEYS.visitedLandmarks, visitedLandmarkIds);
@@ -2351,6 +2360,7 @@ export function App() {
         hangout={activeHangout}
         wishlistPins={wishlistPins}
         friendTrails={friendTrails}
+        rainbowTrailsEnabled={rainbowTrailsEnabled}
         showLandmarks={showLandmarks}
         visitedLandmarkIds={visitedLandmarkIds}
         isPlacingWish={isPlacingWish}
@@ -2626,6 +2636,7 @@ export function App() {
         }}
         autoDayNightMap={autoDayNightMap}
         showLandmarks={showLandmarks}
+        rainbowTrailsEnabled={rainbowTrailsEnabled}
         onToggleAutoDayNightMap={(next) => {
           setAutoDayNightMap(next);
           showToast(next ? '已开启昼夜自动切地图 🌇' : '已关闭昼夜自动切地图');
@@ -2633,6 +2644,10 @@ export function App() {
         onToggleShowLandmarks={(next) => {
           setShowLandmarks(next);
           showToast(next ? '已显示微缩地标与高校建筑 🗼' : '已隐藏微缩地标');
+        }}
+        onToggleRainbowTrails={(next) => {
+          setRainbowTrailsEnabled(next);
+          showToast(next ? '已开启彩虹猫动态拖尾 🌈' : '已关闭彩虹猫动态拖尾');
         }}
         onFlyToLandmark={(lm) => {
           setShowLandmarks(true);

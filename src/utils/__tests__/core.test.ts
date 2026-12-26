@@ -32,7 +32,7 @@ import {
 import { mapWeatherCode, wttrCodeToWmoCode } from '../../services/weatherService';
 import { classifyWeatherFx } from '../../components/WeatherFxOverlay';
 import { updateFriendTrails } from '../trails';
-import { smoothTrailPoints } from '../trailRenderer';
+import { resamplePolyline, smoothTrailPoints } from '../trailRenderer';
 import { findNearbyLandmarks, MAP_LANDMARKS, renderLandmarkSvg } from '../landmarks';
 import { addVisitedPoint, computeFogStats, coordToCellKey } from '../../services/fogOfWar';
 import { CITY_PRESETS } from '../../services/simulation';
@@ -764,6 +764,7 @@ describe('weather code normalization & motion trails', () => {
     expect(smoothed[0]).toEqual({ x: 0, y: 0 });
     expect(smoothed[1]).toEqual({ x: 20, y: 10 });
     expect(smoothed[2]).toEqual({ x: 40, y: 0 });
+    expect(resamplePolyline([{ x: 0, y: 0 }, { x: 40, y: 0 }], 10).length).toBeGreaterThanOrEqual(5);
   });
 });
 
