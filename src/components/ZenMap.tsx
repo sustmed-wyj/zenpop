@@ -586,17 +586,23 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     if (!container) return;
 
     const initCenter = toMapCoord(latestRef.current.user.coord, latestRef.current.mapStyle);
-    const map = new maplibregl.Map({
-      container,
-      style: buildMapStyleSpec(latestRef.current.mapStyle),
-      center: [initCenter.lng, initCenter.lat],
-      zoom: 14.5,
-      pitch: 42,
-      bearing: 0,
-      maxZoom: 18,
-      minZoom: 3,
-      attributionControl: { compact: true },
-    });
+    let map: maplibregl.Map;
+    try {
+      map = new maplibregl.Map({
+        container,
+        style: buildMapStyleSpec(latestRef.current.mapStyle),
+        center: [initCenter.lng, initCenter.lat],
+        zoom: 14.5,
+        pitch: 42,
+        bearing: 0,
+        maxZoom: 18,
+        minZoom: 3,
+        attributionControl: { compact: true },
+      });
+    } catch (err) {
+      container.innerHTML = `<div style="display:flex;height:100%;align-items:center;justify-content:center;padding:24px;text-align:center;color:#e2e8f0;background:#0b1120;"><div><div style="font-size:28px;">🗺️</div><div style="margin-top:8px;font-weight:800;">地图引擎初始化失败</div><div style="margin-top:4px;font-size:12px;color:#94a3b8;">${err instanceof Error ? escapeHtml(err.message) : 'WebGL 可能被系统暂停，请关闭后重新打开'}</div></div></div>`;
+      return;
+    }
     mapRef.current = map;
 
     const fogCanvas = document.createElement('canvas');

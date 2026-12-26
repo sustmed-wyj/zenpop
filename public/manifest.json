@@ -1,11 +1,13 @@
 {
   "name": "ZenPop · 情侣与好友实时地图",
   "short_name": "ZenPop",
-  "start_url": "./",
+  "id": "./",
+  "start_url": "./index.html",
+  "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#0b1120",
-  "theme_color": "#6366f1",
+  "theme_color": "#0b1120",
   "description": "面向情侣和小圈子的实时位置共享、表情连击、状态气泡、足迹迷雾与隐私幽灵模式地图应用。",
   "icons": [
     {

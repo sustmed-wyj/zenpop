@@ -7,6 +7,7 @@
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
     <meta name="theme-color" content="#0b1120" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="ZenPop" />
@@ -14,9 +15,131 @@
     <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
     <link rel="manifest" href="./manifest.json" />
     <title>ZenPop · 好友实时地图</title>
+    <script>
+      (function () {
+        // Guard against missing trailing slash on subpath hosts (e.g. /zenpop -> /zenpop/)
+        try {
+          var p = window.location.pathname;
+          if (p && p !== '/' && p.charAt(p.length - 1) !== '/' && !/\.html?$/i.test(p)) {
+            window.location.replace(p + '/' + window.location.search + window.location.hash);
+            return;
+          }
+        } catch (e) {}
+
+        // Polyfills for older iOS Safari / standalone WebKit (< 15.4)
+        if (!Object.hasOwn) {
+          Object.hasOwn = function (obj, prop) {
+            return Object.prototype.hasOwnProperty.call(obj, prop);
+          };
+        }
+        if (!Array.prototype.at) {
+          Array.prototype.at = function (n) {
+            n = Math.trunc(n) || 0;
+            if (n < 0) n += this.length;
+            if (n < 0 || n >= this.length) return undefined;
+            return this[n];
+          };
+        }
+
+        window.__ZENPOP_MOUNTED__ = false;
+
+        function showBootError(title, detail) {
+          try {
+            var box = document.getElementById('zen-boot-error');
+            if (!box) return;
+            box.style.display = 'block';
+            var html =
+              '<div style="font-weight:800;font-size:14px;color:#fda4af;margin-bottom:6px;">' +
+              String(title || '启动出错') +
+              '</div>' +
+              '<div style="font-size:11px;line-height:1.5;color:#cbd5e1;word-break:break-all;">' +
+              String(detail || '') +
+              '</div>' +
+              '<div style="margin-top:8px;font-size:10px;color:#64748b;word-break:break-all;">当前地址：' +
+              window.location.href +
+              '</div>' +
+              '<button onclick="window.location.reload()" style="margin-top:12px;width:100%;padding:10px;border:none;border-radius:12px;background:linear-gradient(90deg,#6366f1,#ec4899);color:#fff;font-weight:800;font-size:13px;">点此刷新重试</button>';
+            box.innerHTML = html;
+          } catch (e) {}
+        }
+
+        window.addEventListener(
+          'error',
+          function (ev) {
+            if (window.__ZENPOP_MOUNTED__) return;
+            var target = ev && ev.target;
+            if (target && (target.tagName === 'SCRIPT' || target.tagName === 'LINK')) {
+              showBootError('资源加载失败', target.src || target.href || 'unknown resource');
+              return;
+            }
+            var msg = (ev && ev.message) || 'Unknown script error';
+            var src = ev && ev.filename ? ' @ ' + ev.filename + ':' + (ev.lineno || 0) : '';
+            showBootError('页面脚本异常', msg + src);
+          },
+          true
+        );
+
+        window.addEventListener('unhandledrejection', function (ev) {
+          if (window.__ZENPOP_MOUNTED__) return;
+          var reason = ev && ev.reason;
+          showBootError('初始化异步异常', (reason && (reason.message || String(reason))) || 'rejected');
+        });
+
+        window.setTimeout(function () {
+          if (!window.__ZENPOP_MOUNTED__) {
+            showBootError(
+              '加载时间有点久',
+              '可能是主屏幕缓存了旧配置或网络波动。请点击下方按钮重试；若仍打不开，请删除旧桌面图标后在 Safari 中重新添加到主屏幕。'
+            );
+          }
+        }, 9000);
+      })();
+    </script>
   </head>
   <body class="bg-slate-950 text-white antialiased overflow-hidden select-none">
-    <div id="root"></div>
+    <div id="root">
+      <div
+        style="
+          position: fixed;
+          inset: 0;
+          background: #0b1120;
+          color: #fff;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          padding: 24px;
+          text-align: center;
+          font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif;
+        "
+      >
+        <img
+          src="./apple-touch-icon.png"
+          alt="ZenPop"
+          style="width: 72px; height: 72px; border-radius: 18px; box-shadow: 0 12px 32px rgba(236, 72, 153, 0.35);"
+        />
+        <div style="margin-top: 14px; font-size: 16px; font-weight: 800; letter-spacing: 0.02em;">
+          ZenPop 正在启动…
+        </div>
+        <div style="margin-top: 6px; font-size: 12px; color: #94a3b8;">
+          正在加载地图与实时位置
+        </div>
+        <div
+          id="zen-boot-error"
+          style="
+            display: none;
+            margin-top: 18px;
+            width: 100%;
+            max-width: 320px;
+            padding: 14px;
+            border-radius: 16px;
+            background: rgba(15, 23, 42, 0.92);
+            border: 1px solid rgba(251, 113, 133, 0.4);
+            text-align: left;
+          "
+        ></div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
