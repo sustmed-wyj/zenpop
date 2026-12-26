@@ -34,6 +34,17 @@ export interface SavedPlace {
   radiusMeters: number;
 }
 
+export type MoodStickerId =
+  | 'sleep'
+  | 'music'
+  | 'game'
+  | 'tea'
+  | 'bath'
+  | 'busy'
+  | 'study'
+  | 'eat'
+  | null;
+
 export interface Friend {
   id: string;
   name: string;
@@ -53,6 +64,7 @@ export interface Friend {
   isMoving: boolean;
   statusBubble: string;
   statusBubbleExpiresAt: number;
+  moodSticker?: MoodStickerId;
   lastUpdatedMs: number;
   waypoints: LatLng[];
   waypointIndex: number;
@@ -87,6 +99,7 @@ export interface UserState {
   stayStartMs: number;
   statusBubble: string;
   statusBubbleExpiresAt: number;
+  moodSticker?: MoodStickerId;
 }
 
 export interface FogCell {
@@ -152,7 +165,7 @@ export interface IncomingReaction {
   fromName: string;
   emoji: string;
   combo: number;
-  kind: 'emoji' | 'poke' | 'bump';
+  kind: 'emoji' | 'poke' | 'bump' | 'shake_miss';
   timestampMs: number;
 }
 
@@ -241,4 +254,25 @@ export interface PhotoMoment {
 
 export interface CoupleSettings {
   anniversaryDate: string | null; // YYYY-MM-DD
+}
+
+export interface UnlockedAchievement {
+  id: string;
+  unlockedAtMs: number;
+}
+
+export interface GeofenceAlert {
+  id: string;
+  friendName: string;
+  message: string;
+  emoji: string;
+  timestampMs: number;
+}
+
+export interface MidpointTarget {
+  friendId: string;
+  friendName: string;
+  coord: LatLng;
+  myDistM: number;
+  friendDistM: number;
 }

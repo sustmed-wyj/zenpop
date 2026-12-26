@@ -5,6 +5,7 @@ import type {
   Friend,
   LatLng,
   MapStyleId,
+  MidpointTarget,
   PhotoMoment,
   PingWave,
   PrivacySettings,
@@ -20,6 +21,7 @@ import {
 } from '../utils/coordTransform';
 import { resolveVisibleLocation } from '../utils/privacy';
 import { escapeHtml } from '../utils/avatar';
+import { getMoodMeta } from '../utils/moods';
 
 interface ZenMapProps {
   mapStyle: MapStyleId;
@@ -33,6 +35,7 @@ interface ZenMapProps {
   photoMoments: PhotoMoment[];
   trackPoints: TrackPoint[];
   replayCoord: LatLng | null;
+  midpoint: MidpointTarget | null;
   isSimWalk: boolean;
   pitch3d: boolean;
   cameraCommand: { seq: number; coord: LatLng; zoom?: number; pitch?: number } | null;
@@ -186,6 +189,11 @@ function makeFriendMarkerDom(friend: Friend, isSelected: boolean): HTMLDivElemen
   speedBadge.style.display = 'none';
   bubble.appendChild(speedBadge);
 
+  const moodBadge = document.createElement('div');
+  moodBadge.className = 'zen-mood-badge';
+  moodBadge.style.display = 'none';
+  bubble.appendChild(moodBadge);
+
   const statusChip = document.createElement('div');
   statusChip.className = 'zen-status-chip';
   statusChip.style.display = 'none';
@@ -256,6 +264,20 @@ function updateFriendMarkerDom(root: HTMLDivElement, friend: Friend, isSelected:
     }
   }
 
+  const moodBadge = root.querySelector('.zen-mood-badge') as HTMLDivElement | null;
+  if (moodBadge) {
+    const mood = getMoodMeta(friend.moodSticker);
+    if (mood) {
+      moodBadge.textContent = mood.emoji;
+      moodBadge.style.background = mood.badgeBg;
+      moodBadge.style.display = 'flex';
+      moodBadge.classList.toggle('zen-mood-sleep', mood.id === 'sleep');
+    } else {
+      moodBadge.style.display = 'none';
+      moodBadge.classList.remove('zen-mood-sleep');
+    }
+  }
+
   const statusChip = root.querySelector('.zen-status-chip') as HTMLDivElement | null;
   if (statusChip) {
     const hasFreshBubble =
@@ -294,6 +316,7 @@ function updateMeMarkerDom(root: HTMLDivElement, user: UserState): void {
   const label = root.querySelector('.zen-name-label') as HTMLDivElement | null;
   const battery = root.querySelector('.zen-battery-badge') as HTMLDivElement | null;
   const speedBadge = root.querySelector('.zen-speed-badge') as HTMLDivElement | null;
+  const moodBadge = root.querySelector('.zen-mood-badge') as HTMLDivElement | null;
 
   const grad = `linear-gradient(135deg, ${user.colorFrom || '#6366f1'}, ${user.colorTo || '#ec4899'})`;
   if (bubble) bubble.style.background = grad;
@@ -328,6 +351,18 @@ function updateMeMarkerDom(root: HTMLDivElement, user: UserState): void {
       speedBadge.style.display = 'none';
     }
   }
+  if (moodBadge) {
+    const mood = getMoodMeta(user.moodSticker);
+    if (mood) {
+      moodBadge.textContent = mood.emoji;
+      moodBadge.style.background = mood.badgeBg;
+      moodBadge.style.display = 'flex';
+      moodBadge.classList.toggle('zen-mood-sleep', mood.id === 'sleep');
+    } else {
+      moodBadge.style.display = 'none';
+      moodBadge.classList.remove('zen-mood-sleep');
+    }
+  }
   if (chip) {
     const active = Boolean(user.statusBubble) && user.statusBubbleExpiresAt > Date.now();
     if (active) {
@@ -351,6 +386,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   photoMoments,
   trackPoints,
   replayCoord,
+  midpoint,
   isSimWalk,
   pitch3d,
   cameraCommand,
@@ -369,6 +405,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   const ghostMarkerRef = useRef<maplibregl.Marker | null>(null);
   const distBadgeMarkerRef = useRef<maplibregl.Marker | null>(null);
   const replayMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const midpointMarkerRef = useRef<maplibregl.Marker | null>(null);
   const pingMarkersRef = useRef<Map<number, maplibregl.Marker>>(new Map());
   const currentStyleRef = useRef<MapStyleId>(mapStyle);
 
@@ -382,6 +419,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     fogCells,
     trackPoints,
     replayCoord,
+    midpoint,
     isSimWalk,
     onSelectFriend,
     onSelectPhoto,
@@ -397,6 +435,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     fogCells,
     trackPoints,
     replayCoord,
+    midpoint,
     isSimWalk,
     onSelectFriend,
     onSelectPhoto,
@@ -656,6 +695,57 @@ export const ZenMap: React.FC<ZenMapProps> = ({
         },
       });
     }
+
+    // 5. Meet-in-the-middle dashed lines (from Me & partner to midpoint)
+    const midFeatures: GeoJSON.Feature[] = [];
+    const curMid = latestRef.current.midpoint;
+    if (curMid) {
+      const mp = toMapCoord(curMid.coord, style);
+      const myP = toMapCoord(curUser.coord, style);
+      midFeatures.push({
+        type: 'Feature',
+        properties: {},
+        geometry: {
+          type: 'LineString',
+          coordinates: [
+            [myP.lng, myP.lat],
+            [mp.lng, mp.lat],
+          ],
+        },
+      });
+      const partner = curFriends.find((f) => f.id === curMid.friendId);
+      if (partner) {
+        const pp = toMapCoord(partner.coord, style);
+        midFeatures.push({
+          type: 'Feature',
+          properties: {},
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [pp.lng, pp.lat],
+              [mp.lng, mp.lat],
+            ],
+          },
+        });
+      }
+    }
+    const hasMidSrc = ensureSource('zen-midpoint-src', {
+      type: 'FeatureCollection',
+      features: midFeatures,
+    });
+    if (!hasMidSrc) {
+      map.addLayer({
+        id: 'zen-midpoint-line',
+        type: 'line',
+        source: 'zen-midpoint-src',
+        paint: {
+          'line-color': '#f472b6',
+          'line-width': 2.5,
+          'line-dasharray': [2, 2],
+          'line-opacity': 0.9,
+        },
+      });
+    }
   };
 
   useEffect(() => {
@@ -728,6 +818,8 @@ export const ZenMap: React.FC<ZenMapProps> = ({
       distBadgeMarkerRef.current = null;
       replayMarkerRef.current?.remove();
       replayMarkerRef.current = null;
+      midpointMarkerRef.current?.remove();
+      midpointMarkerRef.current = null;
       fogCanvas.remove();
       map.remove();
       mapRef.current = null;
@@ -789,6 +881,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
             <div class="zen-avatar-inner" style="background:#1e1b4b;"></div>
             <div class="zen-battery-badge"></div>
             <div class="zen-speed-badge" style="display:none;"></div>
+            <div class="zen-mood-badge" style="display:none;"></div>
           </div>
           <div class="zen-marker-pointer"></div>
           <div class="zen-ground-dot"></div>
@@ -845,6 +938,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     user.speedKmh,
     user.statusBubble,
     user.statusBubbleExpiresAt,
+    user.moodSticker,
     privacy,
     mapStyle,
   ]);
@@ -1009,6 +1103,36 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     syncOverlays();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [replayCoord, trackPoints, mapStyle]);
+
+  // Render meet-in-the-middle midpoint pin (bare outer marker root!)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (midpoint) {
+      const p = toMapCoord(midpoint.coord, mapStyle);
+      if (!midpointMarkerRef.current) {
+        const el = document.createElement('div');
+        el.className = 'zen-marker-root';
+        el.innerHTML = `
+          <div class="zen-midpoint-pin">
+            <div class="zen-midpoint-bubble">💑 约会中点</div>
+            <div class="zen-marker-pointer" style="border-top-color:#ec4899;"></div>
+            <div class="zen-ground-dot" style="background:#ec4899;"></div>
+          </div>
+        `;
+        midpointMarkerRef.current = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+          .setLngLat([p.lng, p.lat])
+          .addTo(map);
+      } else {
+        midpointMarkerRef.current.setLngLat([p.lng, p.lat]);
+      }
+    } else if (midpointMarkerRef.current) {
+      midpointMarkerRef.current.remove();
+      midpointMarkerRef.current = null;
+    }
+    syncOverlays();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [midpoint, user.coord, friends, mapStyle]);
 
   const wrapperClass =
     mapStyle === 'amap-dark'

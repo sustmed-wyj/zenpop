@@ -46,12 +46,19 @@ interface SettingsModalProps {
   bgStatus: BackgroundStatus;
   bgEnabled: boolean;
   bgMode: BackgroundKeepAliveMode;
+  shakeEnabled: boolean;
+  weatherFxEnabled: boolean;
+  geofenceAlertsEnabled: boolean;
   onClose: () => void;
   onSelectCity: (city: CityPreset) => void;
   onToggleRealGps: (next: boolean) => void;
   onUpdateSyncConfig: (next: SyncConfig) => void;
   onToggleBgKeepAlive: (next: boolean) => void;
   onChangeBgMode: (mode: BackgroundKeepAliveMode) => void;
+  onToggleShake: (next: boolean) => void;
+  onSimulateShake: () => void;
+  onToggleWeatherFx: (next: boolean) => void;
+  onToggleGeofenceAlerts: (next: boolean) => void;
   onRemovePeer: (userId: string) => void;
   onAddSavedPlace: (name: string, emoji: string) => void;
   onDeleteSavedPlace: (id: string) => void;
@@ -73,12 +80,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   bgStatus,
   bgEnabled,
   bgMode,
+  shakeEnabled,
+  weatherFxEnabled,
+  geofenceAlertsEnabled,
   onClose,
   onSelectCity,
   onToggleRealGps,
   onUpdateSyncConfig,
   onToggleBgKeepAlive,
   onChangeBgMode,
+  onToggleShake,
+  onSimulateShake,
+  onToggleWeatherFx,
+  onToggleGeofenceAlerts,
   onRemovePeer,
   onAddSavedPlace,
   onDeleteSavedPlace,
@@ -713,6 +727,87 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   ))}
                 </div>
               )}
+            </div>
+
+            {/* Interactive & Atmosphere Features */}
+            <div className="space-y-2 rounded-2xl border border-pink-400/25 bg-pink-500/10 p-3">
+              <div className="text-xs font-black text-pink-100">
+                ✨ 互动与氛围特效
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold text-white">📱 摇一摇感应（碰一碰 / 隔空想你）</div>
+                  <div className="text-[10px] text-slate-300/90">
+                    在 100m 内触发见面碰一碰，异地发送隔空想你
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onToggleShake(!shakeEnabled)}
+                  className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
+                    shakeEnabled ? 'bg-pink-500' : 'bg-white/20'
+                  }`}
+                >
+                  <div
+                    className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                      shakeEnabled ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={onSimulateShake}
+                className="w-full rounded-xl bg-gradient-to-r from-pink-500/80 to-indigo-500/80 py-2 text-[11px] font-bold text-white shadow hover:brightness-110 active:scale-[0.98]"
+              >
+                点此模拟摇一摇 💕
+              </button>
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <div>
+                  <div className="text-xs font-bold text-white">🌧️ 天气动态氛围特效（雨雪/星空）</div>
+                  <div className="text-[10px] text-slate-300/90">
+                    随当前实时天气在地图上呈现雨丝、雪花或星空
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onToggleWeatherFx(!weatherFxEnabled)}
+                  className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
+                    weatherFxEnabled ? 'bg-sky-500' : 'bg-white/20'
+                  }`}
+                >
+                  <div
+                    className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                      weatherFxEnabled ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <div>
+                  <div className="text-xs font-bold text-white">🔔 安全到家 / 离开 / 靠近提醒</div>
+                  <div className="text-[10px] text-slate-300/90">
+                    对方到达常用地点或靠近 500m 时弹出提示
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onToggleGeofenceAlerts(!geofenceAlertsEnabled)}
+                  className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
+                    geofenceAlertsEnabled ? 'bg-emerald-500' : 'bg-white/20'
+                  }`}
+                >
+                  <div
+                    className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                      geofenceAlertsEnabled ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
             </div>
           </div>
         )}

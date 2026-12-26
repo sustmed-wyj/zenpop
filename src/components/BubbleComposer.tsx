@@ -1,12 +1,16 @@
 import React, { useState } from 'react';
 import { MessageCircleHeart, Send, Trash2, X } from 'lucide-react';
+import type { MoodStickerId } from '../types';
+import { MOOD_STICKERS } from '../utils/moods';
 
 interface BubbleComposerProps {
   open: boolean;
   currentBubble: string;
+  currentMoodSticker: MoodStickerId;
   onClose: () => void;
   onPublish: (text: string, durationMinutes: number) => void;
   onClear: () => void;
+  onSelectMoodSticker: (id: MoodStickerId) => void;
 }
 
 const PRESETS = [
@@ -21,9 +25,11 @@ const PRESETS = [
 export const BubbleComposer: React.FC<BubbleComposerProps> = ({
   open,
   currentBubble,
+  currentMoodSticker,
   onClose,
   onPublish,
   onClear,
+  onSelectMoodSticker,
 }) => {
   const [text, setText] = useState(currentBubble);
   const [durationMin, setDurationMin] = useState<number>(30);
@@ -55,6 +61,42 @@ export const BubbleComposer: React.FC<BubbleComposerProps> = ({
           >
             <X className="h-3.5 w-3.5" />
           </button>
+        </div>
+
+        {/* 4x2 Mood Sticker Grid (incl. Sleep Mode) */}
+        <div className="mt-2.5">
+          <div className="mb-1.5 flex items-center justify-between text-[10px] font-bold text-slate-300">
+            <span>此刻状态贴纸（含 🌙 晚安睡觉）</span>
+            {currentMoodSticker && (
+              <button
+                type="button"
+                onClick={() => onSelectMoodSticker(null)}
+                className="rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] text-slate-200 hover:bg-white/20"
+              >
+                清除贴纸
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {MOOD_STICKERS.map((m) => {
+              const active = currentMoodSticker === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => onSelectMoodSticker(active ? null : m.id)}
+                  className={`flex flex-col items-center justify-center rounded-xl border py-1.5 text-center transition active:scale-95 ${
+                    active
+                      ? 'border-amber-300 bg-gradient-to-br from-indigo-500/40 to-pink-500/40 text-white shadow'
+                      : 'border-white/10 bg-white/5 text-slate-200 hover:bg-white/15'
+                  }`}
+                >
+                  <span className="text-base leading-none">{m.emoji}</span>
+                  <span className="mt-1 text-[10px] font-bold leading-none">{m.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="mt-2.5 flex flex-wrap gap-1.5">

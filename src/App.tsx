@@ -14,6 +14,9 @@ import { ChatDrawer } from './components/ChatDrawer';
 import { PhotoLightbox, PhotoMomentModal } from './components/PhotoMomentModal';
 import { TimelineModal } from './components/TimelineModal';
 import { TrackPlaybackBar } from './components/TrackPlaybackBar';
+import { WeatherFxOverlay } from './components/WeatherFxOverlay';
+import { AchievementBanner } from './components/AchievementBanner';
+import { MidpointCard } from './components/MidpointCard';
 import type {
   BackgroundKeepAliveMode,
   BackgroundStatus,
@@ -29,6 +32,8 @@ import type {
   IncomingReaction,
   LatLng,
   MapStyleId,
+  MidpointTarget,
+  MoodStickerId,
   PhotoMoment,
   PingWave,
   PrivacyMode,
@@ -36,11 +41,12 @@ import type {
   SavedPlace,
   SyncConfig,
   TrackPoint,
+  UnlockedAchievement,
   UserProfile,
   UserState,
   WeatherInfo,
 } from './types';
-import { bearingDegrees, distanceMeters } from './utils/coordTransform';
+import { bearingDegrees, computeMidpoint, distanceMeters } from './utils/coordTransform';
 import { DEFAULT_PRIVACY_SETTINGS, getEffectivePrivacyMode } from './utils/privacy';
 import { DEFAULT_PLACE_RADIUS_M, matchSavedPlace, updateStayTracker } from './utils/places';
 import {
@@ -51,6 +57,13 @@ import {
   recordDailyInteraction,
 } from './utils/couple';
 import { fetchLiveWeather } from './services/weatherService';
+import { requestShakePermission, startShakeDetector } from './services/shakeService';
+import { detectGeofenceTransitions } from './utils/geofence';
+import { getMoodMeta } from './utils/moods';
+import {
+  type SecretAchievementDef,
+  unlockAchievementIfNew,
+} from './utils/achievements';
 import { playBump, playFreeze, playPing, playPop, setSoundMuted } from './utils/sound';
 import { decodeInviteCode } from './utils/invite';
 import { addVisitedPoint, computeFogStats, seedStarterFog } from './services/fogOfWar';
@@ -100,6 +113,11 @@ const STORAGE_KEYS = {
   bumpMemories: 'zenpop:bumpMemories',
   photoMoments: 'zenpop:photoMoments',
   coupleSettings: 'zenpop:coupleSettings',
+  moodSticker: 'zenpop:moodSticker',
+  unlockedAchievements: 'zenpop:unlockedAchievements',
+  shakeEnabled: 'zenpop:shakeEnabled',
+  weatherFxEnabled: 'zenpop:weatherFxEnabled',
+  geofenceAlertsEnabled: 'zenpop:geofenceAlertsEnabled',
 };
 
 function loadTabProfile(): UserProfile | null {
@@ -157,6 +175,7 @@ export function App() {
     stayStartMs: Date.now(),
     statusBubble: '',
     statusBubbleExpiresAt: 0,
+    moodSticker: null,
   }));
 
   const [savedPlaces, setSavedPlaces] = useState<SavedPlace[]>([]);
@@ -198,6 +217,13 @@ export function App() {
   const [coupleSettings, setCoupleSettings] = useState<CoupleSettings>({ anniversaryDate: null });
   const [myWeather, setMyWeather] = useState<WeatherInfo | null>(null);
   const [friendWeatherMap, setFriendWeatherMap] = useState<Record<string, WeatherInfo>>({});
+  const [unlockedAchievements, setUnlockedAchievements] = useState<UnlockedAchievement[]>([]);
+  const [activeAchievementToast, setActiveAchievementToast] =
+    useState<SecretAchievementDef | null>(null);
+  const [shakeEnabled, setShakeEnabled] = useState(false);
+  const [weatherFxEnabled, setWeatherFxEnabled] = useState(true);
+  const [geofenceAlertsEnabled, setGeofenceAlertsEnabled] = useState(true);
+  const [midpointTarget, setMidpointTarget] = useState<MidpointTarget | null>(null);
 
   const [playbackActive, setPlaybackActive] = useState(false);
   const [playbackIndex, setPlaybackIndex] = useState(0);
@@ -244,10 +270,14 @@ export function App() {
   const latestPrivacyRef = useRef(privacy);
   const latestSyncConfigRef = useRef(syncConfig);
   const latestRealFriendsRef = useRef(realFriends);
+  const prevRealFriendsRef = useRef<Friend[]>([]);
+  const latestFriendsRef = useRef<Friend[]>([]);
+  const geofenceEnabledRef = useRef(geofenceAlertsEnabled);
   latestUserRef.current = user;
   latestPrivacyRef.current = privacy;
   latestSyncConfigRef.current = syncConfig;
   latestRealFriendsRef.current = realFriends;
+  geofenceEnabledRef.current = geofenceAlertsEnabled;
 
   const [comboState, setComboState] = useState<{ count: number; emoji: string; visible: boolean }>({
     count: 0,
@@ -261,6 +291,25 @@ export function App() {
       setToast((cur) => (cur === msg ? null : cur));
     }, 2600);
   }, []);
+
+  const triggerAchievement = useCallback((id: string) => {
+    setUnlockedAchievements((prev) => {
+      const { next, newlyUnlocked } = unlockAchievementIfNew(prev, id);
+      if (newlyUnlocked) {
+        setActiveAchievementToast(newlyUnlocked);
+        playBump();
+        triggerHaptic('success');
+      }
+      return next;
+    });
+  }, []);
+
+  const checkNightOwl = useCallback(() => {
+    const hour = new Date().getHours();
+    if (hour >= 0 && hour < 5) {
+      triggerAchievement('night_owl');
+    }
+  }, [triggerAchievement]);
 
   const flyTo = useCallback((coord: LatLng, zoom?: number, pitch?: number) => {
     camSeqRef.current += 1;
@@ -299,6 +348,7 @@ export function App() {
     const realIds = new Set(realFriends.map((f) => f.id));
     return [...realFriends, ...demoFriends.filter((d) => !realIds.has(d.id))];
   }, [realFriends, demoFriends, syncConfig.showDemoFriends]);
+  latestFriendsRef.current = friends;
 
   const publishSelfNow = useCallback((persistToDb: boolean = true) => {
     const client = syncClientRef.current;
@@ -333,6 +383,11 @@ export function App() {
         storedMemories,
         storedPhotos,
         storedCouple,
+        storedMood,
+        storedAchievements,
+        storedShake,
+        storedWeatherFx,
+        storedGeofence,
       ] = await Promise.all([
         loadJson<string | null>(STORAGE_KEYS.cityId, null),
         loadJson<MapStyleId | null>(STORAGE_KEYS.mapStyle, null),
@@ -349,6 +404,11 @@ export function App() {
         loadJson<BumpMemory[] | null>(STORAGE_KEYS.bumpMemories, null),
         loadJson<PhotoMoment[] | null>(STORAGE_KEYS.photoMoments, null),
         loadJson<CoupleSettings | null>(STORAGE_KEYS.coupleSettings, null),
+        loadJson<MoodStickerId>(STORAGE_KEYS.moodSticker, null),
+        loadJson<UnlockedAchievement[] | null>(STORAGE_KEYS.unlockedAchievements, null),
+        loadJson<boolean>(STORAGE_KEYS.shakeEnabled, false),
+        loadJson<boolean>(STORAGE_KEYS.weatherFxEnabled, true),
+        loadJson<boolean>(STORAGE_KEYS.geofenceAlertsEnabled, true),
       ]);
       if (!alive) return;
       if (storedPlaces && Array.isArray(storedPlaces)) setSavedPlaces(storedPlaces);
@@ -360,6 +420,13 @@ export function App() {
       if (storedMemories && Array.isArray(storedMemories)) setBumpMemories(storedMemories);
       if (storedPhotos && Array.isArray(storedPhotos)) setPhotoMoments(storedPhotos);
       if (storedCouple) setCoupleSettings(storedCouple);
+      if (storedMood) setUser((u) => ({ ...u, moodSticker: storedMood }));
+      if (storedAchievements && Array.isArray(storedAchievements)) {
+        setUnlockedAchievements(storedAchievements);
+      }
+      setShakeEnabled(Boolean(storedShake));
+      setWeatherFxEnabled(storedWeatherFx !== false);
+      setGeofenceAlertsEnabled(storedGeofence !== false);
 
       if (savedCityId) {
         const found = CITY_PRESETS.find((c) => c.id === savedCityId);
@@ -518,6 +585,39 @@ export function App() {
     saveJson(STORAGE_KEYS.coupleSettings, coupleSettings);
   }, [coupleSettings]);
 
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.moodSticker, user.moodSticker ?? null);
+  }, [user.moodSticker]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.unlockedAchievements, unlockedAchievements);
+  }, [unlockedAchievements]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.shakeEnabled, shakeEnabled);
+  }, [shakeEnabled]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.weatherFxEnabled, weatherFxEnabled);
+  }, [weatherFxEnabled]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.geofenceAlertsEnabled, geofenceAlertsEnabled);
+  }, [geofenceAlertsEnabled]);
+
+  // Secret achievement: explorer (only after user genuinely expands beyond starter fog cells)
+  const initialFogCountRef = useRef<number | null>(null);
+  useEffect(() => {
+    const count = Object.keys(fogCells).length;
+    if (initialFogCountRef.current === null) {
+      initialFogCountRef.current = count;
+      return;
+    }
+    if (count >= 10 && count >= initialFogCountRef.current + 5) {
+      triggerAchievement('explorer');
+    }
+  }, [fogCells, triggerAchievement]);
+
   // Fetch live weather for user's rounded location (cached 15 min)
   const myLatBucket = user.coord.lat.toFixed(2);
   const myLngBucket = user.coord.lng.toFixed(2);
@@ -600,21 +700,28 @@ export function App() {
     const nextPlaceName = matched?.name ?? '';
     const nextPlaceEmoji = matched?.emoji ?? '';
     setUser((u) => {
+      const shouldWake = stay.changed && u.moodSticker === 'sleep';
+      const nextMood = shouldWake ? null : u.moodSticker;
       if (
         u.placeName === nextPlaceName &&
         u.placeEmoji === nextPlaceEmoji &&
-        u.stayStartMs === stay.stayStartMs
+        u.stayStartMs === stay.stayStartMs &&
+        nextMood === u.moodSticker
       ) {
         return u;
+      }
+      if (shouldWake) {
+        showToast('检测到已移动，晚安模式已自动唤醒 ☀️');
       }
       return {
         ...u,
         placeName: nextPlaceName,
         placeEmoji: nextPlaceEmoji,
         stayStartMs: stay.stayStartMs,
+        moodSticker: nextMood,
       };
     });
-  }, [user.coord.lat, user.coord.lng, savedPlaces]);
+  }, [user.coord.lat, user.coord.lng, savedPlaces, showToast]);
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -641,6 +748,26 @@ export function App() {
     const myId = getOrCreateUserId(syncConfig.transport);
     const client = new RealtimeSyncClient(syncConfig, myId, {
       onPeersChange: (peers) => {
+        if (geofenceEnabledRef.current && prevRealFriendsRef.current.length > 0) {
+          const alerts = detectGeofenceTransitions(
+            prevRealFriendsRef.current,
+            peers,
+            latestUserRef.current.coord,
+          );
+          if (alerts.length > 0) {
+            const first = alerts[0];
+            playPing();
+            showToast(`${first.emoji} ${first.message}`);
+            if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+              try {
+                new Notification('ZenPop 提醒', { body: first.message });
+              } catch {
+                // Ignore Notification errors on restricted webviews
+              }
+            }
+          }
+        }
+        prevRealFriendsRef.current = peers;
         setRealFriends(peers);
       },
       onIncomingChat: (msg) => {
@@ -710,9 +837,21 @@ export function App() {
               timestampMs: reaction.timestampMs,
             });
           }
+          triggerAchievement('first_bump');
           playBump();
           triggerHaptic('success');
           spawnEmojiBurst('🎉', { x: window.innerWidth / 2, y: window.innerHeight * 0.42 }, 16);
+          return;
+        }
+
+        if (reaction.kind === 'shake_miss') {
+          playBump();
+          triggerHaptic('heavy');
+          setShaking(true);
+          window.setTimeout(() => setShaking(false), 320);
+          spawnEmojiBurst('💗', { x: window.innerWidth / 2, y: window.innerHeight * 0.48 }, 14);
+          spawnEmojiBurst('💕', { x: window.innerWidth / 2, y: window.innerHeight * 0.48 }, 10);
+          showToast(`${reaction.fromName} 刚刚摇了摇手机，正在隔空想你 💗`);
           return;
         }
 
@@ -790,6 +929,7 @@ export function App() {
     user.colorTo,
     user.statusBubble,
     user.statusBubbleExpiresAt,
+    user.moodSticker,
     privacy,
     publishSelfNow,
   ]);
@@ -1030,6 +1170,7 @@ export function App() {
         lastBumpAtRef.current[f.id] = now;
         setBumpEvent({ friend: f, distanceMeters: dist, timestampMs: now });
         setDailyStats((prev) => recordDailyInteraction(prev, 'bump'));
+        triggerAchievement('first_bump');
         setBumpMemories((prev) => [
           {
             id: `bm_${now.toString(36)}`,
@@ -1104,6 +1245,10 @@ export function App() {
 
         spawnEmojiBurst(emoji, origin, nextCount >= 10 ? 7 : 4);
         setDailyStats((s) => recordDailyInteraction(s, 'sentEmoji', emoji));
+        checkNightOwl();
+        if (nextCount >= 10) {
+          triggerAchievement('emoji_storm');
+        }
 
         if (selectedFriendId) {
           const target = friends.find((f) => f.id === selectedFriendId);
@@ -1184,6 +1329,8 @@ export function App() {
         timestampMs: now,
       });
       setDailyStats((prev) => recordDailyInteraction(prev, 'bump'));
+      triggerAchievement('first_bump');
+      checkNightOwl();
       setBumpMemories((prev) => [
         {
           id: `bm_${now.toString(36)}`,
@@ -1285,15 +1432,111 @@ export function App() {
         statusBubbleExpiresAt: expiresAt,
       }));
       playPop(4);
+      checkNightOwl();
       showToast(`已发送气泡：“${text}”`);
     },
-    [showToast],
+    [showToast, checkNightOwl],
   );
 
   const handleClearBubble = useCallback(() => {
     setUser((u) => ({ ...u, statusBubble: '', statusBubbleExpiresAt: 0 }));
     showToast('已清除状态气泡');
   }, [showToast]);
+
+  const handleSelectMoodSticker = useCallback(
+    (moodId: MoodStickerId) => {
+      setUser((u) => ({ ...u, moodSticker: moodId }));
+      playPop(4);
+      checkNightOwl();
+      if (!moodId) {
+        showToast('已清除状态贴纸');
+        return;
+      }
+      const meta = getMoodMeta(moodId);
+      if (moodId === 'sleep') {
+        triggerAchievement('goodnight');
+        showToast('已开启晚安睡觉模式 💤（移动后自动唤醒）');
+      } else if (meta) {
+        showToast(`已切换状态贴纸：${meta.emoji} ${meta.label}`);
+      }
+    },
+    [showToast, triggerAchievement, checkNightOwl],
+  );
+
+  const handleShakeAction = useCallback(() => {
+    const curUser = latestUserRef.current;
+    const allFriends = latestFriendsRef.current;
+    const partner =
+      latestRealFriendsRef.current[0] ??
+      (selectedFriendId ? allFriends.find((f) => f.id === selectedFriendId) : null) ??
+      allFriends[0] ??
+      null;
+
+    checkNightOwl();
+
+    if (partner && distanceMeters(curUser.coord, partner.coord) <= 100) {
+      handleBumpTest(partner);
+      return;
+    }
+
+    // Remote shake-to-miss-you!
+    playBump();
+    triggerHaptic('heavy');
+    setShaking(true);
+    window.setTimeout(() => setShaking(false), 300);
+    spawnEmojiBurst('💗', { x: window.innerWidth / 2, y: window.innerHeight * 0.48 }, 14);
+    spawnEmojiBurst('✨', { x: window.innerWidth / 2, y: window.innerHeight * 0.48 }, 8);
+    triggerAchievement('shake_miss');
+
+    if (partner?.isRealFriend && syncClientRef.current) {
+      syncClientRef.current.sendReaction(partner.id, {
+        fromUserId: curUser.id,
+        fromName: curUser.name,
+        emoji: '💗',
+        combo: 1,
+        kind: 'shake_miss',
+        timestampMs: Date.now(),
+      });
+      showToast(`已隔空摇一摇想念 ${partner.name} 💗`);
+    } else {
+      showToast('已发出隔空想你信号 💗');
+    }
+  }, [selectedFriendId, handleBumpTest, spawnEmojiBurst, triggerAchievement, checkNightOwl, showToast]);
+
+  // Listen to physical phone shake when enabled
+  useEffect(() => {
+    if (!shakeEnabled) return;
+    const stop = startShakeDetector(() => {
+      handleShakeAction();
+    });
+    return stop;
+  }, [shakeEnabled, handleShakeAction]);
+
+  const handleToggleMidpoint = useCallback(
+    (friend: Friend) => {
+      setMidpointTarget((cur) => {
+        if (cur && cur.friendId === friend.id) {
+          showToast('已关闭约会中点');
+          return null;
+        }
+        const mid = computeMidpoint(latestUserRef.current.coord, friend.coord);
+        const myDistM = distanceMeters(latestUserRef.current.coord, mid);
+        const friendDistM = distanceMeters(friend.coord, mid);
+        flyTo(mid, Math.max(13, city.zoom - 1));
+        setSelectedFriendId(null);
+        triggerAchievement('midpoint_date');
+        showToast(`已标出与「${friend.name}」的约会中点 💑`);
+        return {
+          friendId: friend.id,
+          friendName: friend.name,
+          coord: mid,
+          myDistM,
+          friendDistM,
+        };
+      });
+    },
+    [flyTo, city.zoom, triggerAchievement, showToast],
+  );
 
   const handleCycleMapStyle = useCallback(() => {
     setMapStyle((prev) => {
@@ -1375,11 +1618,14 @@ export function App() {
       setChatMessages((prev) => [...prev, msg].slice(-80));
       setDailyStats((prev) => recordDailyInteraction(prev, 'sentMsg'));
       playPop(3);
+      checkNightOwl();
+      // Auto-wake from sleep mode when sending a message
+      setUser((u) => (u.moodSticker === 'sleep' ? { ...u, moodSticker: null } : u));
       if (syncClientRef.current) {
         syncClientRef.current.sendChatMessage(msg).catch(() => undefined);
       }
     },
-    [syncConfig.roomCode, user],
+    [syncConfig.roomCode, user, checkNightOwl],
   );
 
   const handlePostPhotoMoment = useCallback(
@@ -1414,6 +1660,8 @@ export function App() {
       };
       setChatMessages((prev) => [...prev, chatMsg].slice(-80));
       setDailyStats((prev) => recordDailyInteraction(prev, 'sentMsg'));
+      triggerAchievement('first_photo');
+      checkNightOwl();
       playBump();
       showToast('照片已钉在地图上并发送给对方 📷✨');
       if (syncClientRef.current) {
@@ -1421,7 +1669,7 @@ export function App() {
         syncClientRef.current.sendChatMessage(chatMsg).catch(() => undefined);
       }
     },
-    [syncConfig.roomCode, user, city.name, showToast],
+    [syncConfig.roomCode, user, city.name, showToast, triggerAchievement, checkNightOwl],
   );
 
   const handleLikePhoto = useCallback(
@@ -1454,6 +1702,7 @@ export function App() {
         photoMoments={photoMoments}
         trackPoints={todayTrack}
         replayCoord={replayCoord}
+        midpoint={midpointTarget}
         isSimWalk={isSimWalk}
         pitch3d={pitch3d}
         cameraCommand={cameraCommand}
@@ -1465,6 +1714,8 @@ export function App() {
         onMapClickCoord={handleMapClickCoord}
         getFriendScreenPosRef={getFriendScreenPosRef}
       />
+
+      <WeatherFxOverlay weather={myWeather} enabled={weatherFxEnabled} />
 
       <TopHud
         city={city}
@@ -1536,6 +1787,7 @@ export function App() {
           hasCustomOverride={Boolean(privacy.perFriendOverrides[selectedFriend.id])}
           weather={friendWeatherMap[selectedFriend.id] ?? null}
           unreadChatCount={unreadChatCount}
+          isMidpointActive={midpointTarget?.friendId === selectedFriend.id}
           nowMs={nowMs}
           onClose={() => setSelectedFriendId(null)}
           onSendEmoji={handleSendEmoji}
@@ -1545,7 +1797,15 @@ export function App() {
             setShowChatDrawer(true);
           }}
           onBumpTest={handleBumpTest}
+          onOpenMidpoint={handleToggleMidpoint}
           onCyclePrivacyForFriend={handleCyclePrivacyForFriend}
+        />
+      )}
+
+      {!selectedFriend && midpointTarget && (
+        <MidpointCard
+          target={midpointTarget}
+          onClose={() => setMidpointTarget(null)}
         />
       )}
 
@@ -1578,9 +1838,11 @@ export function App() {
       <BubbleComposer
         open={showBubbleComposer}
         currentBubble={user.statusBubble}
+        currentMoodSticker={user.moodSticker ?? null}
         onClose={() => setShowBubbleComposer(false)}
         onPublish={handlePublishBubble}
         onClear={handleClearBubble}
+        onSelectMoodSticker={handleSelectMoodSticker}
       />
 
       <BottomDock
@@ -1653,12 +1915,37 @@ export function App() {
         bgStatus={bgStatus}
         bgEnabled={bgEnabled}
         bgMode={bgMode}
+        shakeEnabled={shakeEnabled}
+        weatherFxEnabled={weatherFxEnabled}
+        geofenceAlertsEnabled={geofenceAlertsEnabled}
         onClose={() => setShowSettingsModal(false)}
         onSelectCity={handleSelectCity}
         onToggleRealGps={setUseRealGps}
         onUpdateSyncConfig={setSyncConfig}
         onToggleBgKeepAlive={setBgEnabled}
         onChangeBgMode={setBgMode}
+        onToggleShake={async (next) => {
+          if (next) {
+            const ok = await requestShakePermission();
+            if (!ok) {
+              showToast('当前设备/浏览器不支持或拒绝了摇一摇传感器权限');
+            }
+          }
+          setShakeEnabled(next);
+          showToast(next ? '已开启摇一摇感应 📱' : '已关闭摇一摇感应');
+        }}
+        onSimulateShake={() => {
+          setShowSettingsModal(false);
+          handleShakeAction();
+        }}
+        onToggleWeatherFx={(next) => {
+          setWeatherFxEnabled(next);
+          showToast(next ? '已开启天气动态氛围特效 🌧️' : '已关闭天气动态氛围特效');
+        }}
+        onToggleGeofenceAlerts={(next) => {
+          setGeofenceAlertsEnabled(next);
+          showToast(next ? '已开启安全到达 / 靠近提醒 🔔' : '已关闭电子围栏提醒');
+        }}
         onRemovePeer={async (peerId) => {
           const ok = await syncClientRef.current?.removePeer(peerId);
           if (ok) {
@@ -1677,6 +1964,7 @@ export function App() {
             radiusMeters: DEFAULT_PLACE_RADIUS_M,
           };
           setSavedPlaces((prev) => [...prev.filter((p) => p.name !== name), place]);
+          triggerAchievement('home_sweet_home');
           showToast(`已将当前位置设为 ${emoji} ${name}`);
         }}
         onDeleteSavedPlace={(id) => {
@@ -1734,10 +2022,14 @@ export function App() {
         bumpMemories={bumpMemories}
         todayTrack={todayTrack}
         photoMoments={photoMoments}
+        unlockedAchievements={unlockedAchievements}
         onClose={() => setShowTimelineModal(false)}
         onSaveAnniversary={(date) => {
           setCoupleSettings({ anniversaryDate: date });
-          if (date) showToast('恋爱纪念日已保存 💕');
+          if (date) {
+            triggerAchievement('anniversary_set');
+            showToast('恋爱纪念日已保存 💕');
+          }
         }}
         onStartPlayback={() => {
           setPlaybackIndex(0);
@@ -1751,6 +2043,11 @@ export function App() {
           flyTo(pm.coord, 16);
         }}
         onOpenPhotoComposer={() => setShowPhotoModal(true)}
+      />
+
+      <AchievementBanner
+        achievement={activeAchievementToast}
+        onDismiss={() => setActiveAchievementToast(null)}
       />
 
       {toast && (

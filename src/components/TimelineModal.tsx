@@ -5,6 +5,7 @@ import type {
   CoupleSettings,
   PhotoMoment,
   TrackPoint,
+  UnlockedAchievement,
 } from '../types';
 import { formatDistance } from '../utils/coordTransform';
 import {
@@ -12,6 +13,7 @@ import {
   formatMonthDayTime,
   totalTrackDistanceMeters,
 } from '../utils/couple';
+import { SECRET_ACHIEVEMENTS } from '../utils/achievements';
 
 interface TimelineModalProps {
   open: boolean;
@@ -19,6 +21,7 @@ interface TimelineModalProps {
   bumpMemories: BumpMemory[];
   todayTrack: TrackPoint[];
   photoMoments: PhotoMoment[];
+  unlockedAchievements: UnlockedAchievement[];
   onClose: () => void;
   onSaveAnniversary: (date: string | null) => void;
   onStartPlayback: () => void;
@@ -26,7 +29,7 @@ interface TimelineModalProps {
   onOpenPhotoComposer: () => void;
 }
 
-type TabId = 'memories' | 'track' | 'photos';
+type TabId = 'memories' | 'track' | 'photos' | 'eggs';
 
 export const TimelineModal: React.FC<TimelineModalProps> = ({
   open,
@@ -34,6 +37,7 @@ export const TimelineModal: React.FC<TimelineModalProps> = ({
   bumpMemories,
   todayTrack,
   photoMoments,
+  unlockedAchievements,
   onClose,
   onSaveAnniversary,
   onStartPlayback,
@@ -64,18 +68,19 @@ export const TimelineModal: React.FC<TimelineModalProps> = ({
         </div>
 
         {/* Tabs */}
-        <div className="mt-4 grid grid-cols-3 gap-1 rounded-2xl bg-slate-950/60 p-1">
+        <div className="mt-4 grid grid-cols-4 gap-1 rounded-2xl bg-slate-950/60 p-1">
           {(
             [
               { id: 'memories', label: '💕 回忆录' },
-              { id: 'track', label: '👣 今日轨迹' },
-              { id: 'photos', label: `📷 照片墙 (${photoMoments.length})` },
+              { id: 'track', label: '👣 轨迹' },
+              { id: 'photos', label: `📷 照片` },
+              { id: 'eggs', label: '🏆 彩蛋' },
             ] as Array<{ id: TabId; label: string }>
           ).map((t) => (
             <button
               key={t.id}
               onClick={() => setTab(t.id)}
-              className={`rounded-xl py-2 text-[11px] font-bold transition ${
+              className={`rounded-xl py-2 text-[10px] font-bold transition ${
                 tab === t.id
                   ? 'bg-gradient-to-r from-pink-500 to-indigo-500 text-white shadow'
                   : 'text-slate-300 hover:bg-white/10'
@@ -259,6 +264,76 @@ export const TimelineModal: React.FC<TimelineModalProps> = ({
                 ))}
               </div>
             )}
+          </div>
+        )}
+
+        {/* Tab 4: 100% Hidden Secret Achievements */}
+        {tab === 'eggs' && (
+          <div className="mt-4 space-y-3">
+            {(() => {
+              const unlockedMap = new Map(
+                unlockedAchievements.map((u) => [u.id, u.unlockedAtMs]),
+              );
+              const count = SECRET_ACHIEVEMENTS.filter((a) => unlockedMap.has(a.id)).length;
+              const pct = Math.round((count / SECRET_ACHIEVEMENTS.length) * 100);
+              return (
+                <>
+                  <div className="rounded-2xl border border-amber-300/30 bg-gradient-to-r from-amber-500/20 via-rose-500/15 to-fuchsia-500/20 p-3">
+                    <div className="flex items-center justify-between text-xs font-black text-amber-100">
+                      <span>🏆 隐藏彩蛋收集</span>
+                      <span>
+                        已发现 {count} / {SECRET_ACHIEVEMENTS.length} 个隐藏彩蛋
+                      </span>
+                    </div>
+                    <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-950/60">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-amber-400 via-pink-400 to-fuchsia-400 transition-all duration-500"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    {SECRET_ACHIEVEMENTS.map((ach) => {
+                      const unlockedAt = unlockedMap.get(ach.id);
+                      if (unlockedAt === undefined) {
+                        // Strictly locked: ZERO hints, titles, or spoilers
+                        return (
+                          <div
+                            key={ach.id}
+                            className="flex flex-col items-center justify-center rounded-2xl border border-white/10 bg-slate-950/55 px-2 py-4 text-center"
+                          >
+                            <div className="text-sm font-black text-slate-400">🔒 ？？？</div>
+                            <div className="mt-1 text-[10px] text-slate-500">
+                              隐藏彩蛋 · 等待触发
+                            </div>
+                          </div>
+                        );
+                      }
+                      return (
+                        <div
+                          key={ach.id}
+                          className="rounded-2xl border border-amber-300/45 bg-gradient-to-br from-amber-500/20 via-rose-500/20 to-indigo-500/20 p-3"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xl">{ach.emoji}</span>
+                            <span className="truncate text-xs font-black text-amber-100">
+                              {ach.title}
+                            </span>
+                          </div>
+                          <div className="mt-1 text-[10px] leading-snug text-white/90">
+                            {ach.description}
+                          </div>
+                          <div className="mt-1.5 text-[9px] text-amber-200/80">
+                            {formatMonthDayTime(unlockedAt)} 解锁
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              );
+            })()}
           </div>
         )}
       </div>

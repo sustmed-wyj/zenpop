@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  computeMidpoint,
   distanceMeters,
   formatDistance,
   formatSpeedLabel,
@@ -7,6 +8,8 @@ import {
   isInChina,
   wgs84ToGcj02,
 } from '../coordTransform';
+import { detectGeofenceTransitions } from '../geofence';
+import { SECRET_ACHIEVEMENTS, unlockAchievementIfNew } from '../achievements';
 import { DEFAULT_PRIVACY_SETTINGS, resolveVisibleLocation } from '../privacy';
 import { buildInviteUrl, decodeInviteCode, encodeInviteCode } from '../invite';
 import { buildIosShortcutGuide } from '../iosShortcut';
@@ -332,5 +335,89 @@ describe('couple features & weather', () => {
     expect(mapWeatherCode(0, false)).toEqual({ label: '晴夜', emoji: '🌙' });
     expect(mapWeatherCode(61, true).label).toBe('小雨');
     expect(mapWeatherCode(95, true).label).toBe('雷阵雨');
+  });
+});
+
+describe('midpoint, geofence & hidden secret achievements', () => {
+  it('computes symmetric geographic midpoint between two coordinates', () => {
+    const a = { lat: 31.2304, lng: 121.4737 };
+    const b = { lat: 31.2504, lng: 121.4937 };
+    const mid = computeMidpoint(a, b);
+    const dA = distanceMeters(a, mid);
+    const dB = distanceMeters(b, mid);
+    expect(Math.abs(dA - dB)).toBeLessThan(1);
+    expect(mid.lat).toBeGreaterThan(a.lat);
+    expect(mid.lat).toBeLessThan(b.lat);
+  });
+
+  it('detects arrival, departure, and 500m proximity transitions cleanly', () => {
+    const me = { lat: 31.2304, lng: 121.4737 };
+    const basePeer = {
+      id: 'p1',
+      name: 'vvJiing',
+      emoji: '🥰',
+      colorFrom: '#ec4899',
+      colorTo: '#8b5cf6',
+      coord: { lat: 31.2404, lng: 121.4737 }, // ~1.1km away
+      speedKmh: 0,
+      heading: 0,
+      battery: null,
+      isCharging: false,
+      placeName: '实时在线',
+      placeEmoji: '📍',
+      stayStartMs: 0,
+      isMoving: false,
+      statusBubble: '',
+      statusBubbleExpiresAt: 0,
+      lastUpdatedMs: 1000,
+      waypoints: [],
+      waypointIndex: 0,
+      waypointProgress: 0,
+      baseSpeedKmh: 0,
+      activityType: 'stay' as const,
+      unreadCount: 0,
+      isRealFriend: true,
+      privacyMode: 'precise' as const,
+    };
+
+    const arrivedAlerts = detectGeofenceTransitions(
+      [basePeer],
+      [{ ...basePeer, placeName: '家', placeEmoji: '🏠', coord: { lat: 31.232, lng: 121.4737 } }],
+      me,
+      2000,
+    );
+    expect(arrivedAlerts.some((a) => a.message.includes('安全到家'))).toBe(true);
+    expect(arrivedAlerts.some((a) => a.message.includes('正在靠近你'))).toBe(true);
+
+    const departedAlerts = detectGeofenceTransitions(
+      [{ ...basePeer, placeName: '公司', placeEmoji: '💼' }],
+      [{ ...basePeer, placeName: '实时在线', placeEmoji: '📍' }],
+      me,
+      3000,
+    );
+    expect(departedAlerts.some((a) => a.message.includes('已离开「公司」'))).toBe(true);
+
+    // Privacy-blurred peer should not emit geofence alerts
+    const blurredAlerts = detectGeofenceTransitions(
+      [basePeer],
+      [{ ...basePeer, placeName: '家', placeEmoji: '🏠', privacyMode: 'blurred' as const }],
+      me,
+      4000,
+    );
+    expect(blurredAlerts).toHaveLength(0);
+  });
+
+  it('defines 10 hidden secret achievements and unlocks idempotently', () => {
+    expect(SECRET_ACHIEVEMENTS).toHaveLength(10);
+    const r1 = unlockAchievementIfNew([], 'goodnight', 12345);
+    expect(r1.newlyUnlocked?.title).toBe('晚安守护者');
+    expect(r1.next).toEqual([{ id: 'goodnight', unlockedAtMs: 12345 }]);
+
+    const r2 = unlockAchievementIfNew(r1.next, 'goodnight', 99999);
+    expect(r2.newlyUnlocked).toBeNull();
+    expect(r2.next).toHaveLength(1);
+
+    const r3 = unlockAchievementIfNew(r1.next, 'does_not_exist', 99999);
+    expect(r3.newlyUnlocked).toBeNull();
   });
 });

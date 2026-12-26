@@ -4,6 +4,7 @@ import type {
   Friend,
   IncomingReaction,
   LatLng,
+  MoodStickerId,
   PhotoMoment,
   PrivacyMode,
   PrivacySettings,
@@ -35,6 +36,7 @@ export interface LocationSnapshot {
   placeEmoji: string;
   statusBubble: string;
   statusBubbleExpiresAt: number;
+  moodSticker?: MoodStickerId;
   stayStartMs: number;
   updatedAtMs: number;
 }
@@ -113,9 +115,12 @@ export function buildPublishableLocation(
         ? '🧊'
         : resolved.mode === 'blurred'
           ? '🟡'
-          : user.placeEmoji || '📍',
+          : user.moodSticker === 'sleep'
+            ? '💤'
+            : user.placeEmoji || '📍',
     statusBubble: bubbleActive ? user.statusBubble : '',
     statusBubbleExpiresAt: bubbleActive ? user.statusBubbleExpiresAt : 0,
+    moodSticker: user.moodSticker ?? null,
     stayStartMs: user.stayStartMs || user.lastUpdatedMs || nowMs,
     updatedAtMs: nowMs,
   };
@@ -142,6 +147,7 @@ function snapshotToFriend(s: LocationSnapshot, prev?: Friend, nowMs: number = Da
     isMoving: (s.speedKmh ?? 0) >= 1.5,
     statusBubble: bubbleActive ? s.statusBubble : '',
     statusBubbleExpiresAt: bubbleActive ? s.statusBubbleExpiresAt : 0,
+    moodSticker: s.moodSticker !== undefined ? s.moodSticker : prev?.moodSticker ?? null,
     lastUpdatedMs: s.updatedAtMs,
     waypoints: [],
     waypointIndex: 0,
@@ -175,11 +181,18 @@ interface DbLocationRow {
   place_emoji: string | null;
   status_bubble: string | null;
   status_bubble_expires_at: string | null;
+  mood_sticker?: MoodStickerId | null;
   stay_start_at: string | null;
   updated_at: string;
 }
 
 function rowToSnapshot(row: DbLocationRow): LocationSnapshot {
+  const moodFromRow: MoodStickerId | undefined =
+    row.mood_sticker !== undefined
+      ? (row.mood_sticker ?? null)
+      : row.place_emoji === '💤'
+        ? 'sleep'
+        : undefined;
   return {
     roomCode: row.room_code,
     userId: row.user_id,
@@ -198,6 +211,7 @@ function rowToSnapshot(row: DbLocationRow): LocationSnapshot {
     placeEmoji: row.place_emoji || '📍',
     statusBubble: row.status_bubble || '',
     statusBubbleExpiresAt: row.status_bubble_expires_at ? Date.parse(row.status_bubble_expires_at) : 0,
+    moodSticker: moodFromRow,
     stayStartMs: row.stay_start_at ? Date.parse(row.stay_start_at) : Date.parse(row.updated_at),
     updatedAtMs: Date.parse(row.updated_at) || Date.now(),
   };

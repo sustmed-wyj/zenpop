@@ -38,6 +38,7 @@ alter table public.user_locations add column if not exists place_name text;
 alter table public.user_locations add column if not exists place_emoji text;
 alter table public.user_locations add column if not exists status_bubble text;
 alter table public.user_locations add column if not exists status_bubble_expires_at timestamptz;
+alter table public.user_locations add column if not exists mood_sticker text;
 alter table public.user_locations add column if not exists stay_start_at timestamptz;
 
 create table if not exists public.emoji_reactions (

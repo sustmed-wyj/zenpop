@@ -150,6 +150,27 @@ export function formatSpeedLabel(kmh: number): { label: string; emoji: string } 
   return { label: '高铁/飞行', emoji: '🚄' };
 }
 
+/** Compute the geographic midpoint (WGS-84) between two coordinates. */
+export function computeMidpoint(a: LatLng, b: LatLng): LatLng {
+  const lat1 = (a.lat * PI) / 180;
+  const lng1 = (a.lng * PI) / 180;
+  const lat2 = (b.lat * PI) / 180;
+  const dLng = ((b.lng - a.lng) * PI) / 180;
+
+  const bx = Math.cos(lat2) * Math.cos(dLng);
+  const by = Math.cos(lat2) * Math.sin(dLng);
+  const lat3 = Math.atan2(
+    Math.sin(lat1) + Math.sin(lat2),
+    Math.sqrt((Math.cos(lat1) + bx) * (Math.cos(lat1) + bx) + by * by),
+  );
+  const lng3 = lng1 + Math.atan2(by, Math.cos(lat1) + bx);
+
+  return {
+    lat: (lat3 * 180) / PI,
+    lng: (lng3 * 180) / PI,
+  };
+}
+
 export function formatEta(meters: number): string {
   const walkMin = Math.max(1, Math.round(meters / 75));
   const driveMin = Math.max(1, Math.round(meters / 500));

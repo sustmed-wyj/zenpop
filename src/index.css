@@ -402,3 +402,54 @@
   border: 3px solid #ffffff;
   box-shadow: 0 0 0 6px rgba(56, 189, 248, 0.32), 0 4px 14px rgba(0, 0, 0, 0.45);
 }
+
+/* Bottom-left mood sticker badge on avatar bubble (never touches outer .maplibregl-marker) */
+@keyframes zen-mood-bob {
+  0%, 100% { transform: translateY(0px) rotate(-4deg); }
+  50% { transform: translateY(-2.5px) rotate(4deg); }
+}
+
+.zen-mood-badge {
+  position: absolute;
+  left: -6px;
+  bottom: -3px;
+  width: 21px;
+  height: 21px;
+  border-radius: 9999px;
+  border: 1.5px solid #0f172a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  line-height: 1;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+
+.zen-mood-sleep {
+  animation: zen-mood-bob 2.4s ease-in-out infinite;
+}
+
+/* Meet-in-the-middle date midpoint pin (inner wrapper only) */
+.zen-midpoint-pin {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+
+.zen-midpoint-bubble {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #ec4899, #6366f1);
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+  box-shadow: 0 8px 22px rgba(236, 72, 153, 0.48);
+}

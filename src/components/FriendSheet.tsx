@@ -4,6 +4,7 @@ import {
   BatteryCharging,
   Clock,
   Ghost,
+  MapPin,
   MessageCircle,
   Navigation,
   Radio,
@@ -19,6 +20,7 @@ import {
   wgs84ToGcj02,
 } from '../utils/coordTransform';
 import { PRIVACY_MODE_META } from '../utils/privacy';
+import { getMoodMeta } from '../utils/moods';
 
 interface FriendSheetProps {
   friend: Friend;
@@ -27,12 +29,14 @@ interface FriendSheetProps {
   hasCustomOverride: boolean;
   weather: WeatherInfo | null;
   unreadChatCount: number;
+  isMidpointActive?: boolean;
   nowMs: number;
   onClose: () => void;
   onSendEmoji: (emoji: string, sourceEvent?: { clientX: number; clientY: number }) => void;
   onPoke: (friend: Friend) => void;
   onOpenChat: (friend: Friend) => void;
   onBumpTest: (friend: Friend) => void;
+  onOpenMidpoint: (friend: Friend) => void;
   onCyclePrivacyForFriend: (friendId: string) => void;
 }
 
@@ -45,17 +49,20 @@ export const FriendSheet: React.FC<FriendSheetProps> = ({
   hasCustomOverride,
   weather,
   unreadChatCount,
+  isMidpointActive,
   nowMs,
   onClose,
   onSendEmoji,
   onPoke,
   onOpenChat,
   onBumpTest,
+  onOpenMidpoint,
   onCyclePrivacyForFriend,
 }) => {
   const holdTimerRef = useRef<number | null>(null);
   const speedInfo = formatSpeedLabel(friend.speedKmh);
   const privacyMeta = PRIVACY_MODE_META[effectivePrivacyForFriend];
+  const moodMeta = getMoodMeta(friend.moodSticker);
 
   const stopHold = () => {
     if (holdTimerRef.current !== null) {
@@ -172,9 +179,22 @@ export const FriendSheet: React.FC<FriendSheetProps> = ({
                 )}
               </div>
 
-              {bubbleActive && (
-                <div className="mt-1 inline-flex items-center gap-1 rounded-full bg-pink-500/25 px-2 py-0.5 text-[11px] font-semibold text-pink-100">
-                  <span>“{friend.statusBubble}”</span>
+              {(moodMeta || bubbleActive) && (
+                <div className="mt-1 flex flex-wrap items-center gap-1">
+                  {moodMeta && (
+                    <span
+                      className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-white shadow"
+                      style={{ background: moodMeta.badgeBg }}
+                    >
+                      <span>{moodMeta.emoji}</span>
+                      <span>{moodMeta.label}</span>
+                    </span>
+                  )}
+                  {bubbleActive && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-pink-500/25 px-2 py-0.5 text-[11px] font-semibold text-pink-100">
+                      <span>“{friend.statusBubble}”</span>
+                    </span>
+                  )}
                 </div>
               )}
             </div>
@@ -300,6 +320,19 @@ export const FriendSheet: React.FC<FriendSheetProps> = ({
             <span>导航</span>
           </button>
         </div>
+
+        <button
+          type="button"
+          onClick={() => onOpenMidpoint(friend)}
+          className={`mt-2 flex w-full items-center justify-center gap-1.5 rounded-2xl border py-2 text-[11px] font-bold transition active:scale-[0.99] ${
+            isMidpointActive
+              ? 'border-pink-400 bg-gradient-to-r from-pink-500/35 to-indigo-500/35 text-white'
+              : 'border-white/15 bg-white/5 text-pink-100 hover:bg-white/15'
+          }`}
+        >
+          <MapPin className="h-3.5 w-3.5 text-pink-300" />
+          <span>{isMidpointActive ? '已标出约会中点（点击关闭）' : '📍 约会中点 · 双方公平见面'}</span>
+        </button>
       </div>
     </div>
   );

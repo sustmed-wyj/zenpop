@@ -34,6 +34,8 @@ export async function triggerHaptic(kind: 'light' | 'medium' | 'heavy' | 'succes
       return;
     }
     if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      const activation = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
+      if (activation && !activation.hasBeenActive) return;
       navigator.vibrate(kind === 'success' ? [30, 40, 60] : kind === 'heavy' ? 40 : 16);
     }
   } catch {
