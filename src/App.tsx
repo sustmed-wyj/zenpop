@@ -23,6 +23,8 @@ import { LandmarkModal } from './components/LandmarkModal';
 import { TrailDesignLab } from './lab/TrailDesignLab';
 import { getTrailSkinMeta, type TrailSkinId } from './trails/types';
 import { LandmarkDesignLab } from './lab/LandmarkDesignLab';
+import { VisualComparisonGallery } from './lab/VisualComparisonGallery';
+import { getTrailV3Asset, type TrailV3SchemeId } from './trailsV3/types';
 import {
   type ArchLightingId,
   type ArchStyleId,
@@ -159,6 +161,8 @@ const STORAGE_KEYS = {
   trailSkin: 'zenpop:trailSkin',
   archStyle: 'zenpop:archStyle',
   archLighting: 'zenpop:archLighting',
+  trailEngineMode: 'zenpop:trailEngineMode',
+  trailV3Scheme: 'zenpop:trailV3Scheme',
 };
 
 function loadTabProfile(): UserProfile | null {
@@ -289,6 +293,8 @@ export function App() {
   const [showLandmarks, setShowLandmarks] = useState(true);
   const [rainbowTrailsEnabled, setRainbowTrailsEnabled] = useState(true);
   const [trailSkin, setTrailSkin] = useState<TrailSkinId>('iridescent-impression');
+  const [trailEngineMode, setTrailEngineMode] = useState<'v3' | 'v2'>('v3');
+  const [trailV3Scheme, setTrailV3Scheme] = useState<TrailV3SchemeId>('living-motion');
   const [archStyle, setArchStyle] = useState<ArchStyleId>('architectural-impressionism');
   const [archLighting, setArchLighting] = useState<ArchLightingId>('auto');
   const [showTrailLab, setShowTrailLab] = useState<boolean>(
@@ -296,6 +302,9 @@ export function App() {
   );
   const [showLandmarkLab, setShowLandmarkLab] = useState<boolean>(
     () => typeof window !== 'undefined' && window.location.search.includes('lab=landmarks'),
+  );
+  const [showGallery, setShowGallery] = useState<boolean>(
+    () => typeof window !== 'undefined' && window.location.search.includes('lab=gallery'),
   );
   const [visitedLandmarkIds, setVisitedLandmarkIds] = useState<string[]>([]);
   const [activeLandmark, setActiveLandmark] = useState<MapLandmark | null>(null);
@@ -488,6 +497,8 @@ export function App() {
         storedTrailSkin,
         storedArchStyle,
         storedArchLighting,
+        storedTrailEngineMode,
+        storedTrailV3Scheme,
       ] = await Promise.all([
         loadJson<string | null>(STORAGE_KEYS.cityId, null),
         loadJson<MapStyleId | null>(STORAGE_KEYS.mapStyle, null),
@@ -521,6 +532,8 @@ export function App() {
         loadJson<TrailSkinId | null>(STORAGE_KEYS.trailSkin, null),
         loadJson<ArchStyleId | null>(STORAGE_KEYS.archStyle, null),
         loadJson<ArchLightingId | null>(STORAGE_KEYS.archLighting, null),
+        loadJson<'v3' | 'v2' | null>(STORAGE_KEYS.trailEngineMode, null),
+        loadJson<TrailV3SchemeId | null>(STORAGE_KEYS.trailV3Scheme, null),
       ]);
       if (!alive) return;
       if (storedCountdowns && Array.isArray(storedCountdowns)) setCountdowns(storedCountdowns);
@@ -534,6 +547,10 @@ export function App() {
       }
       if (storedArchStyle) setArchStyle(storedArchStyle);
       if (storedArchLighting) setArchLighting(storedArchLighting);
+      if (storedTrailEngineMode === 'v2' || storedTrailEngineMode === 'v3') {
+        setTrailEngineMode(storedTrailEngineMode);
+      }
+      if (storedTrailV3Scheme) setTrailV3Scheme(storedTrailV3Scheme);
       if (storedVisitedLandmarks && Array.isArray(storedVisitedLandmarks)) {
         setVisitedLandmarkIds(storedVisitedLandmarks);
       }
@@ -798,6 +815,14 @@ export function App() {
   useEffect(() => {
     saveJson(STORAGE_KEYS.archLighting, archLighting);
   }, [archLighting]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.trailEngineMode, trailEngineMode);
+  }, [trailEngineMode]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.trailV3Scheme, trailV3Scheme);
+  }, [trailV3Scheme]);
 
   useEffect(() => {
     saveJson(STORAGE_KEYS.visitedLandmarks, visitedLandmarkIds);
@@ -2410,6 +2435,8 @@ export function App() {
         friendTrails={friendTrails}
         rainbowTrailsEnabled={rainbowTrailsEnabled}
         trailSkin={trailSkin}
+        trailEngineMode={trailEngineMode}
+        trailV3Scheme={trailV3Scheme}
         showLandmarks={showLandmarks}
         archStyle={archStyle}
         archLighting={archLighting}
@@ -2691,6 +2718,20 @@ export function App() {
         archLighting={archLighting}
         rainbowTrailsEnabled={rainbowTrailsEnabled}
         trailSkin={trailSkin}
+        trailEngineMode={trailEngineMode}
+        trailV3Scheme={trailV3Scheme}
+        onToggleTrailEngineMode={(mode) => {
+          setTrailEngineMode(mode);
+          showToast(mode === 'v3' ? '已切换至 Living Motion V3.0 拖尾' : '已切回 V2.0 薄膜拖尾（对照）');
+        }}
+        onSelectTrailV3Scheme={(scheme) => {
+          setTrailV3Scheme(scheme);
+          setTrailEngineMode('v3');
+          setRainbowTrailsEnabled(true);
+          const meta = getTrailV3Asset(scheme);
+          showToast(`已切换 V3 拖尾：${meta.code}. ${meta.name}`);
+        }}
+        onOpenGallery={() => setShowGallery(true)}
         onToggleAutoDayNightMap={(next) => {
           setAutoDayNightMap(next);
           showToast(next ? '已开启昼夜自动切地图 🌇' : '已关闭昼夜自动切地图');
@@ -2957,8 +2998,31 @@ export function App() {
         />
       )}
 
+      {showGallery && (
+        <VisualComparisonGallery
+          onOpenTrailLab={() => {
+            setShowGallery(false);
+            setShowTrailLab(true);
+          }}
+          onOpenLandmarkLab={() => {
+            setShowGallery(false);
+            setShowLandmarkLab(true);
+          }}
+          onExit={() => {
+            setShowGallery(false);
+            if (typeof window !== 'undefined' && window.location.search.includes('lab=gallery')) {
+              try {
+                window.history.replaceState({}, '', `${window.location.origin}${window.location.pathname}`);
+              } catch {
+                // Ignore history error
+              }
+            }
+          }}
+        />
+      )}
+
       <AchievementBanner
-        achievement={showTrailLab || showLandmarkLab ? null : activeAchievementToast}
+        achievement={showTrailLab || showLandmarkLab || showGallery ? null : activeAchievementToast}
         onDismiss={() => setActiveAchievementToast(null)}
       />
 

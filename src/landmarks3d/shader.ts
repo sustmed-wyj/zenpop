@@ -190,10 +190,12 @@ export const ARCH_SOLID_FS = `
       baseColor *= louverStripe;
     }
 
-    // Satin brushed 316L stainless-steel micro-sheen (subtle vertical grain)
+    // Satin brushed 316L stainless-steel micro-sheen (subtle vertical grain + chamfer edge highlight)
     if (isSteel > 0.5) {
       float brushGrain = 0.965 + 0.035 * sin(v_uv.x * 2.2 + v_facadePhase * 17.0);
       baseColor *= brushGrain;
+      float edgeGlint = fresnel * 0.24 * (0.35 + 0.65 * diffuseTerm);
+      baseColor = mix(baseColor, mix(u_sunColor, vec3(0.98), 0.45), edgeGlint);
     }
 
     // Subtle skylight roof pane grid

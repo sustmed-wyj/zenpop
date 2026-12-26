@@ -36,6 +36,7 @@ import { buildInviteUrl, decodeInviteCode, encodeInviteCode } from '../utils/inv
 import { buildIosShortcutGuide } from '../utils/iosShortcut';
 import { getFeaturedLandmarks, type MapLandmark } from '../utils/landmarks';
 import { TRAIL_SKIN_META, type TrailSkinId } from '../trails/types';
+import { TRAIL_V3_ASSETS, type TrailV3SchemeId } from '../trailsV3/types';
 import {
   ARCH_LIGHTING_META,
   ARCH_STYLE_META,
@@ -69,6 +70,11 @@ interface SettingsModalProps {
   archLighting: ArchLightingId;
   rainbowTrailsEnabled: boolean;
   trailSkin: TrailSkinId;
+  trailEngineMode: 'v3' | 'v2';
+  trailV3Scheme: TrailV3SchemeId;
+  onToggleTrailEngineMode: (mode: 'v3' | 'v2') => void;
+  onSelectTrailV3Scheme: (scheme: TrailV3SchemeId) => void;
+  onOpenGallery: () => void;
   onClose: () => void;
   onSelectCity: (city: CityPreset) => void;
   onToggleRealGps: (next: boolean) => void;
@@ -123,6 +129,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   archLighting,
   rainbowTrailsEnabled,
   trailSkin,
+  trailEngineMode,
+  trailV3Scheme,
+  onToggleTrailEngineMode,
+  onSelectTrailV3Scheme,
+  onOpenGallery,
   onClose,
   onSelectCity,
   onToggleRealGps,
@@ -1111,65 +1122,113 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div>
                     <div className="text-xs font-bold text-white">🎨 移动拖尾艺术皮肤</div>
                     <div className="text-[10px] text-slate-300/90">
-                      Y2K 未来主义 × 印象派 × 生成式薄膜虹彩（支持个人独立选择）
+                      {trailEngineMode === 'v3'
+                        ? 'Living Motion V3.0（主题色高纯度丝带，可一键切回 V2）'
+                        : 'V2.0 旧版薄膜干涉（对照模式）'}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onToggleRainbowTrails(!rainbowTrailsEnabled)}
-                    className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
-                      rainbowTrailsEnabled
-                        ? 'bg-gradient-to-r from-violet-400 via-pink-400 to-sky-400'
-                        : 'bg-white/20'
-                    }`}
-                  >
-                    <div
-                      className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                        rainbowTrailsEnabled ? 'translate-x-5' : 'translate-x-0'
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onToggleTrailEngineMode(trailEngineMode === 'v3' ? 'v2' : 'v3')}
+                      className="rounded-full border border-[#dfd3be]/45 bg-[#dfd3be]/18 px-2 py-0.5 text-[10px] font-bold text-[#f4f1ea]"
+                    >
+                      {trailEngineMode === 'v3' ? 'V3' : 'V2'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onToggleRainbowTrails(!rainbowTrailsEnabled)}
+                      className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
+                        rainbowTrailsEnabled
+                          ? 'bg-[#8f84d6]'
+                          : 'bg-white/20'
                       }`}
-                    />
-                  </button>
+                    >
+                      <div
+                        className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                          rainbowTrailsEnabled ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-1.5">
-                  {TRAIL_SKIN_META.map((m) => {
-                    const active = trailSkin === m.id;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => onSelectTrailSkin(m.id)}
-                        className={`flex items-center gap-2 rounded-xl border p-2 text-left transition ${
-                          active
-                            ? 'border-fuchsia-300 bg-white/15 text-white'
-                            : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                        }`}
-                      >
-                        <span
-                          className="h-6 w-6 shrink-0 rounded-lg border border-white/40 shadow"
-                          style={{ background: m.swatchGradient }}
-                        />
-                        <div className="min-w-0">
-                          <div className="truncate text-[11px] font-black">
+                {trailEngineMode === 'v3' ? (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {TRAIL_V3_ASSETS.map((m) => {
+                      const active = trailV3Scheme === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => onSelectTrailV3Scheme(m.id)}
+                          className={`rounded-xl border p-2 text-left transition ${
+                            active
+                              ? 'border-[#dfd3be] bg-white/15 text-[#f7f4ee]'
+                              : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          <div className="truncate text-[11px] font-bold">
                             {m.code}. {m.name}
                           </div>
-                          <div className="truncate text-[9px] text-slate-400">{m.enName}</div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
+                          <div className="truncate text-[9px] text-slate-400">{m.referenceNote}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {TRAIL_SKIN_META.map((m) => {
+                      const active = trailSkin === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => onSelectTrailSkin(m.id)}
+                          className={`flex items-center gap-2 rounded-xl border p-2 text-left transition ${
+                            active
+                              ? 'border-fuchsia-300 bg-white/15 text-white'
+                              : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          <span
+                            className="h-6 w-6 shrink-0 rounded-lg border border-white/40 shadow"
+                            style={{ background: m.swatchGradient }}
+                          />
+                          <div className="min-w-0">
+                            <div className="truncate text-[11px] font-black">
+                              {m.code}. {m.name}
+                            </div>
+                            <div className="truncate text-[9px] text-slate-400">{m.enName}</div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenTrailLab();
-                  }}
-                  className="w-full rounded-xl border border-fuchsia-300/40 bg-gradient-to-r from-indigo-500/35 via-fuchsia-500/35 to-pink-500/35 py-2 text-[11px] font-black text-fuchsia-100 hover:brightness-110"
-                >
-                  打开 V3.0 Living Motion 拖尾实验室（真地图对比 + 12 场景）→
-                </button>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenTrailLab();
+                    }}
+                    className="rounded-xl border border-white/15 bg-white/8 py-2 text-[10px] font-bold text-[#f4f1ea] hover:bg-white/15"
+                  >
+                    拖尾实验室（12 场景）→
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenGallery();
+                    }}
+                    className="rounded-xl border border-[#dfd3be]/45 bg-[#dfd3be]/18 py-2 text-[10px] font-bold text-[#f4f1ea] hover:bg-[#dfd3be]/28"
+                  >
+                    全局视觉对比画廊 →
+                  </button>
+                </div>
               </div>
             </div>
           </div>

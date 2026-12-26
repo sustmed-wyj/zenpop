@@ -32,6 +32,13 @@ import {
   type TrailSkinId,
 } from '../trails/types';
 import { pickPaletteForId } from '../trails/palettes';
+import { LivingMotionEngine } from '../trailsV3/renderer';
+import {
+  DEFAULT_TRAIL_V3_PARAMS,
+  type GeoTrailPoint,
+  type TrailV3SchemeId,
+  type TrailV3Subject,
+} from '../trailsV3/types';
 import {
   type ArchLightingId,
   type ArchStyleId,
@@ -60,6 +67,8 @@ interface ZenMapProps {
   friendTrails: Record<string, Array<{ lat: number; lng: number }>>;
   rainbowTrailsEnabled: boolean;
   trailSkin: TrailSkinId;
+  trailEngineMode?: 'v3' | 'v2';
+  trailV3Scheme?: TrailV3SchemeId;
   showLandmarks: boolean;
   archStyle?: ArchStyleId;
   archLighting?: ArchLightingId;
@@ -424,6 +433,8 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   friendTrails,
   rainbowTrailsEnabled,
   trailSkin,
+  trailEngineMode = 'v3',
+  trailV3Scheme = 'living-motion',
   showLandmarks,
   archStyle = 'architectural-impressionism',
   archLighting = 'auto',
@@ -445,6 +456,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   const fogCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const trailLayerRef = useRef<HTMLDivElement | null>(null);
   const trailEngineRef = useRef<ArtTrailEngine | null>(null);
+  const trailV3EngineRef = useRef<LivingMotionEngine | null>(null);
   const archLayerRef = useRef<ArchitecturalLandmarkLayer | null>(null);
   const friendStoppedAtRef = useRef<Record<string, number>>({});
   const friendMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
@@ -475,6 +487,8 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     friendTrails,
     rainbowTrailsEnabled,
     trailSkin,
+    trailEngineMode,
+    trailV3Scheme,
     showLandmarks,
     archStyle,
     archLighting,
@@ -500,6 +514,8 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     friendTrails,
     rainbowTrailsEnabled,
     trailSkin,
+    trailEngineMode,
+    trailV3Scheme,
     showLandmarks,
     archStyle,
     archLighting,
@@ -588,25 +604,118 @@ export const ZenMap: React.FC<ZenMapProps> = ({
 
   const drawTrails = (timeSec: number = performance.now() / 1000) => {
     const map = mapRef.current;
-    const engine = trailEngineRef.current;
-    if (!map || !engine) return;
+    const v2Engine = trailEngineRef.current;
+    const v3Engine = trailV3EngineRef.current;
+    if (!map || (!v2Engine && !v3Engine)) return;
 
     const {
       friends: curFriends,
       friendTrails: trailsMap,
       rainbowTrailsEnabled: enabled,
       trailSkin: defaultSkin,
+      trailEngineMode: engineMode,
+      trailV3Scheme: v3Scheme,
       mapStyle: style,
     } = latestRef.current;
     const rect = map.getContainer().getBoundingClientRect();
     const isDarkMap = style === 'amap-dark' || style === 'amap-satellite';
 
     if (!enabled) {
-      engine.render(rect.width, rect.height, [], DEFAULT_TRAIL_PARAMS, timeSec, isDarkMap);
+      v2Engine?.render(rect.width, rect.height, [], DEFAULT_TRAIL_PARAMS, timeSec, isDarkMap);
+      v3Engine?.render(
+        rect.width,
+        rect.height,
+        [],
+        DEFAULT_TRAIL_V3_PARAMS,
+        timeSec,
+        isDarkMap,
+        (lng, lat) => {
+          const p = map.project([lng, lat]);
+          return { x: p.x, y: p.y };
+        },
+      );
       return;
     }
 
     const nowMs = Date.now();
+
+    if (engineMode === 'v3' && v3Engine) {
+      // Clear V2 layer when V3 is active
+      v2Engine?.render(rect.width, rect.height, [], DEFAULT_TRAIL_PARAMS, timeSec, isDarkMap);
+
+      const v3Subjects: TrailV3Subject[] = [];
+      for (const f of curFriends) {
+        if (f.privacyMode === 'blurred' || f.privacyMode === 'frozen') continue;
+
+        const moving = f.speedKmh >= 1.5;
+        let stoppedSec = 0;
+        if (moving) {
+          delete friendStoppedAtRef.current[f.id];
+        } else {
+          if (!friendStoppedAtRef.current[f.id]) {
+            friendStoppedAtRef.current[f.id] = nowMs;
+          }
+          stoppedSec = (nowMs - friendStoppedAtRef.current[f.id]) / 1000;
+          if (stoppedSec > DEFAULT_TRAIL_V3_PARAMS.dissolveSec) continue;
+        }
+
+        const rawPts = trailsMap[f.id] ?? [];
+        if (!moving && rawPts.length < 2) continue;
+
+        const geoPoints: GeoTrailPoint[] = rawPts.map((pt, idx) => ({
+          lat: pt.lat,
+          lng: pt.lng,
+          speedKmh: f.speedKmh,
+          timestampMs: nowMs - (rawPts.length - idx) * 1000,
+        }));
+
+        v3Subjects.push({
+          id: f.id,
+          name: f.name,
+          emoji: f.emoji,
+          schemeId: v3Scheme,
+          primaryHex: f.colorFrom || '#7c3aed',
+          secondaryHex: f.colorTo || '#ec4899',
+          geoPoints,
+          currentCoord: f.coord,
+          headingDeg: f.heading,
+          speedKmh: f.speedKmh,
+          accelKmhPerSec: 0,
+          stoppedSec,
+        });
+      }
+
+      v3Engine.render(
+        rect.width,
+        rect.height,
+        v3Subjects,
+        { ...DEFAULT_TRAIL_V3_PARAMS, trailLengthPx: 220, bodyWidthPx: 14 },
+        timeSec,
+        isDarkMap,
+        (lng, lat) => {
+          const mp = toMapCoord({ lat, lng }, style);
+          const sp = map.project([mp.lng, mp.lat]);
+          return { x: sp.x, y: sp.y };
+        },
+      );
+      return;
+    }
+
+    // Clear V3 layer when V2 rollback mode is selected
+    v3Engine?.render(
+      rect.width,
+      rect.height,
+      [],
+      DEFAULT_TRAIL_V3_PARAMS,
+      timeSec,
+      isDarkMap,
+      (lng, lat) => {
+        const p = map.project([lng, lat]);
+        return { x: p.x, y: p.y };
+      },
+    );
+
+    if (!v2Engine) return;
     const subjects: ArtTrailSubject[] = [];
 
     for (const f of curFriends) {
@@ -651,7 +760,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
       });
     }
 
-    engine.render(rect.width, rect.height, subjects, DEFAULT_TRAIL_PARAMS, timeSec, isDarkMap);
+    v2Engine.render(rect.width, rect.height, subjects, DEFAULT_TRAIL_PARAMS, timeSec, isDarkMap);
   };
 
   // Run 60fps generative art trail animation when enabled & any friend is moving or dissolving
@@ -676,7 +785,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasActiveTrailFriend, rainbowTrailsEnabled, trailSkin]);
+  }, [hasActiveTrailFriend, rainbowTrailsEnabled, trailSkin, trailEngineMode, trailV3Scheme]);
 
   const syncOverlays = () => {
     const map = mapRef.current;
@@ -944,6 +1053,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     map.getCanvasContainer().appendChild(trailLayer);
     trailLayerRef.current = trailLayer;
     trailEngineRef.current = new ArtTrailEngine(trailLayer);
+    trailV3EngineRef.current = new LivingMotionEngine(trailLayer);
 
     const archLayer = new ArchitecturalLandmarkLayer(ARCHITECTURAL_ASSETS, {
       styleId: latestRef.current.archStyle,
@@ -1045,6 +1155,8 @@ export const ZenMap: React.FC<ZenMapProps> = ({
       fogCanvas.remove();
       trailEngineRef.current?.dispose();
       trailEngineRef.current = null;
+      trailV3EngineRef.current?.dispose();
+      trailV3EngineRef.current = null;
       archLayerRef.current = null;
       trailLayer.remove();
       map.remove();

@@ -59,7 +59,7 @@ function offsetAlongBearing(
 
 const CAMERA_PRESETS: CameraPreset[] = [
   { id: 'hero', label: '经典全景', zoom: 14.85, pitch: 54, bearing: -28, forwardMeters: 260 },
-  { id: 'crown', label: '塔冠特写', zoom: 15.65, pitch: 60, bearing: -34, forwardMeters: 520 },
+  { id: 'crown', label: '塔冠特写', zoom: 15.35, pitch: 60, bearing: -34, forwardMeters: 740 },
   { id: 'near', label: '裙楼基座', zoom: 16.5, pitch: 58, bearing: -36, forwardMeters: 40 },
   { id: 'mid', label: '中距天际线', zoom: 13.7, pitch: 48, bearing: -22, forwardMeters: 220 },
   { id: 'far', label: '远距地标', zoom: 11.4, pitch: 38, bearing: -15, forwardMeters: 300 },
