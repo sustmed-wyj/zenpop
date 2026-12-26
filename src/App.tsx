@@ -2388,8 +2388,10 @@ export function App() {
     [showToast],
   );
 
+  const isDarkUi = mapStyle === 'amap-dark' || mapStyle === 'amap-satellite';
+
   return (
-    <div className={`relative h-full w-full overflow-hidden bg-slate-950 ${shaking ? 'zen-shake' : ''}`}>
+    <div className={`relative h-full w-full overflow-hidden bg-slate-950 ${isDarkUi ? 'zen-theme-dark' : 'zen-theme-light'} ${shaking ? 'zen-shake' : ''}`}>
       <ZenMap
         mapStyle={mapStyle}
         user={user}

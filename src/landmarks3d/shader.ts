@@ -75,14 +75,14 @@ export const ARCH_SOLID_FS = `
   }
 
   // Exact inverse of .zen-map-dark CSS filter:
-  // invert(0.92) hue-rotate(195deg) saturate(1.15) brightness(0.86) contrast(1.06)
+  // invert(0.92) hue-rotate(196deg) saturate(0.72) brightness(0.84) contrast(1.08)
   vec3 undoDarkMapCssFilter(vec3 target) {
-    vec3 c = (target - 0.5) / 1.06 + 0.5;
-    c = c / 0.86;
+    vec3 c = (target - 0.5) / 1.08 + 0.5;
+    c = c / 0.84;
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    c = mix(vec3(l), c, 1.0 / 1.15);
-    float cosA = -0.9659258;
-    float sinA = 0.2588190;
+    c = mix(vec3(l), c, 1.0 / 0.72);
+    float cosA = -0.9612617;
+    float sinA = 0.2756374;
     mat3 hueInv = mat3(
       0.213 + cosA * 0.787 - sinA * 0.213, 0.213 - cosA * 0.213 + sinA * 0.143, 0.213 - cosA * 0.213 - sinA * 0.787,
       0.715 - cosA * 0.715 - sinA * 0.715, 0.715 + cosA * 0.285 + sinA * 0.140, 0.715 - cosA * 0.715 + sinA * 0.715,
@@ -274,12 +274,12 @@ export const ARCH_SHADOW_FS = `
   varying vec2 v_uv;
 
   vec3 undoDarkMapCssFilter(vec3 target) {
-    vec3 c = (target - 0.5) / 1.06 + 0.5;
-    c = c / 0.86;
+    vec3 c = (target - 0.5) / 1.08 + 0.5;
+    c = c / 0.84;
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    c = mix(vec3(l), c, 1.0 / 1.15);
-    float cosA = -0.9659258;
-    float sinA = 0.2588190;
+    c = mix(vec3(l), c, 1.0 / 0.72);
+    float cosA = -0.9612617;
+    float sinA = 0.2756374;
     mat3 hueInv = mat3(
       0.213 + cosA * 0.787 - sinA * 0.213, 0.213 - cosA * 0.213 + sinA * 0.143, 0.213 - cosA * 0.213 - sinA * 0.787,
       0.715 - cosA * 0.715 - sinA * 0.715, 0.715 + cosA * 0.285 + sinA * 0.140, 0.715 - cosA * 0.715 + sinA * 0.715,
