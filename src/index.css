@@ -1,0 +1,362 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    height: 100dvh;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family:
+      -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+      "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+    background-color: #0b1120;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* Keep MapLibre canvas interactive and vivid */
+.maplibregl-map {
+  width: 100%;
+  height: 100%;
+  font-family: inherit;
+}
+
+/* Apply neon dark filter ONLY to raster map tiles canvas, never to markers */
+.zen-map-dark .maplibregl-canvas {
+  filter: invert(0.92) hue-rotate(195deg) saturate(1.15) brightness(0.86) contrast(1.06);
+}
+
+.zen-map-vivid .maplibregl-canvas {
+  filter: saturate(1.18) contrast(1.03);
+}
+
+/* Fog canvas sits above map tiles (z=1) and below HTML markers (z=5) */
+.zen-fog-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.maplibregl-marker {
+  position: absolute !important;
+  top: 0;
+  left: 0;
+  z-index: 5;
+  will-change: transform;
+}
+
+.maplibregl-marker.zen-marker-selected {
+  z-index: 12;
+}
+
+.maplibregl-marker.zen-marker-me {
+  z-index: 10;
+}
+
+.maplibregl-ctrl-attrib {
+  font-size: 9px !important;
+  background: rgba(15, 23, 42, 0.45) !important;
+  color: rgba(255, 255, 255, 0.65) !important;
+  border-radius: 999px !important;
+  padding: 1px 6px !important;
+  margin: 0 8px 4px 0 !important;
+}
+
+.maplibregl-ctrl-attrib a {
+  color: rgba(255, 255, 255, 0.78) !important;
+}
+
+/* Playful glassy surfaces */
+.glass-pill {
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+}
+
+.glass-card {
+  background: rgba(15, 23, 42, 0.86);
+  backdrop-filter: blur(22px) saturate(1.5);
+  -webkit-backdrop-filter: blur(22px) saturate(1.5);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+}
+
+/* Zenly-like radar pulse */
+@keyframes zen-pulse {
+  0% {
+    transform: translate(-50%, -50%) scale(0.75);
+    opacity: 0.75;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.4);
+    opacity: 0;
+  }
+}
+
+.zen-pulse-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 56px;
+  height: 56px;
+  border-radius: 9999px;
+  animation: zen-pulse 2.2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  pointer-events: none;
+}
+
+@keyframes zen-float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.zen-float {
+  animation: zen-float 2.8s ease-in-out infinite;
+}
+
+@keyframes zen-pop-in {
+  0% {
+    transform: translateY(20px) scale(0.92);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+}
+
+.zen-pop-in {
+  animation: zen-pop-in 0.28s cubic-bezier(0.22, 1.32, 0.36, 1) forwards;
+}
+
+@keyframes zen-shake {
+  0%, 100% { transform: translate(0, 0); }
+  20% { transform: translate(-3px, 2px); }
+  40% { transform: translate(3px, -2px); }
+  60% { transform: translate(-2px, -2px); }
+  80% { transform: translate(2px, 2px); }
+}
+
+.zen-shake {
+  animation: zen-shake 0.26s ease-in-out;
+}
+
+@keyframes zen-combo-pop {
+  0% {
+    transform: scale(0.6) rotate(-6deg);
+    opacity: 0;
+  }
+  45% {
+    transform: scale(1.18) rotate(3deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+    opacity: 1;
+  }
+}
+
+.zen-combo-pop {
+  animation: zen-combo-pop 0.22s cubic-bezier(0.22, 1.5, 0.36, 1) forwards;
+}
+
+@keyframes zen-bump-burst {
+  0% {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+  55% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.zen-bump-burst {
+  animation: zen-bump-burst 0.45s cubic-bezier(0.22, 1.4, 0.36, 1) forwards;
+}
+
+@keyframes zen-ping-expand {
+  0% {
+    transform: translate(-50%, -50%) scale(0.3);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(3.8);
+    opacity: 0;
+  }
+}
+
+.zen-ping-wave {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 68px;
+  height: 68px;
+  border-radius: 9999px;
+  border: 3px solid currentColor;
+  animation: zen-ping-expand 1.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  pointer-events: none;
+}
+
+/* Custom scrollbar hiding for mobile horizontal carousels */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Safe area helpers for mobile notches */
+.pt-safe {
+  padding-top: max(12px, env(safe-area-inset-top));
+}
+.pb-safe {
+  padding-bottom: max(14px, env(safe-area-inset-bottom));
+}
+
+/* Custom marker visuals: keep outer MapLibre root bare (absolute positioning!), animate inner wrapper */
+.zen-marker-root {
+  pointer-events: auto;
+}
+
+.zen-marker-inner {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: pointer;
+  transform-origin: center bottom;
+  transition: transform 0.2s cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+
+.zen-marker-inner:hover {
+  transform: scale(1.06);
+}
+
+.zen-marker-selected .zen-marker-inner {
+  transform: scale(1.12);
+}
+
+.zen-avatar-bubble {
+  position: relative;
+  width: 50px;
+  height: 50px;
+  border-radius: 9999px;
+  padding: 3px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.38);
+  transition: box-shadow 0.2s ease;
+}
+
+.zen-marker-selected .zen-avatar-bubble {
+  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.85), 0 12px 28px rgba(99, 102, 241, 0.55);
+}
+
+.zen-avatar-inner {
+  width: 100%;
+  height: 100%;
+  border-radius: 9999px;
+  background: #0f172a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 25px;
+  line-height: 1;
+}
+
+.zen-marker-pointer {
+  width: 0;
+  height: 0;
+  border-left: 6px solid transparent;
+  border-right: 6px solid transparent;
+  border-top: 7px solid rgba(255, 255, 255, 0.92);
+  margin-top: -1px;
+  filter: drop-shadow(0 3px 3px rgba(0, 0, 0, 0.3));
+}
+
+.zen-status-chip {
+  position: absolute;
+  top: -28px;
+  white-space: nowrap;
+  background: rgba(15, 23, 42, 0.9);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+.zen-battery-badge {
+  position: absolute;
+  right: -6px;
+  bottom: -2px;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 999px;
+  color: #fff;
+  border: 1.5px solid #0f172a;
+  line-height: 1.1;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+.zen-speed-badge {
+  position: absolute;
+  left: -8px;
+  top: -4px;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #6366f1, #ec4899);
+  color: #fff;
+  border: 1.5px solid #0f172a;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.5);
+}
+
+.zen-ground-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 1.5px solid #0f172a;
+  margin-top: -1px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+}
+
+.zen-name-label {
+  position: absolute;
+  top: calc(100% + 3px);
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 10px;
+  font-weight: 700;
+  color: #fff;
+  background: rgba(15, 23, 42, 0.84);
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+}

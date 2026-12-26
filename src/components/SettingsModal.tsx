@@ -1,0 +1,574 @@
+import React, { useState } from 'react';
+import {
+  Battery,
+  Check,
+  Cloud,
+  Copy,
+  Link2,
+  MapPin,
+  Shield,
+  Smartphone,
+  UserCircle,
+  X,
+} from 'lucide-react';
+import type {
+  BackgroundKeepAliveMode,
+  BackgroundStatus,
+  CityPreset,
+  SyncConfig,
+  SyncTransport,
+  UserState,
+} from '../types';
+import { CITY_PRESETS } from '../services/simulation';
+import { getSyncStatus } from '../services/syncService';
+import { buildInviteUrl, decodeInviteCode, encodeInviteCode } from '../utils/invite';
+import { buildIosShortcutGuide } from '../utils/iosShortcut';
+import {
+  KEEP_ALIVE_INTERVALS,
+  openAndroidBatterySettings,
+} from '../services/backgroundLocation';
+
+interface SettingsModalProps {
+  open: boolean;
+  city: CityPreset;
+  user: UserState;
+  useRealGps: boolean;
+  gpsStatus: 'locating' | 'real' | 'sim' | 'denied';
+  syncConfig: SyncConfig;
+  bgStatus: BackgroundStatus;
+  bgEnabled: boolean;
+  bgMode: BackgroundKeepAliveMode;
+  onClose: () => void;
+  onSelectCity: (city: CityPreset) => void;
+  onToggleRealGps: (next: boolean) => void;
+  onUpdateSyncConfig: (next: SyncConfig) => void;
+  onToggleBgKeepAlive: (next: boolean) => void;
+  onChangeBgMode: (mode: BackgroundKeepAliveMode) => void;
+  onOpenProfile: () => void;
+  onToast: (msg: string) => void;
+}
+
+type TabId = 'sync' | 'keepalive' | 'map';
+
+export const SettingsModal: React.FC<SettingsModalProps> = ({
+  open,
+  city,
+  user,
+  useRealGps,
+  gpsStatus,
+  syncConfig,
+  bgStatus,
+  bgEnabled,
+  bgMode,
+  onClose,
+  onSelectCity,
+  onToggleRealGps,
+  onUpdateSyncConfig,
+  onToggleBgKeepAlive,
+  onChangeBgMode,
+  onOpenProfile,
+  onToast,
+}) => {
+  const [tab, setTab] = useState<TabId>('sync');
+  const [joinInput, setJoinInput] = useState('');
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  if (!open) return null;
+
+  const syncStatus = getSyncStatus(syncConfig);
+  const iosGuide = buildIosShortcutGuide(syncConfig, user);
+  const isLocalhost =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+
+  const canGenerateInvite =
+    syncConfig.enabled &&
+    syncConfig.transport !== 'off' &&
+    syncConfig.roomCode.trim().length > 0 &&
+    (syncConfig.transport === 'local-room' ||
+      (syncConfig.supabaseUrl.trim().length > 0 &&
+        syncConfig.supabaseAnonKey.trim().length > 0));
+
+  const setTransport = (transport: SyncTransport) => {
+    const enabled = transport !== 'off';
+    onUpdateSyncConfig({
+      ...syncConfig,
+      transport,
+      enabled,
+      showDemoFriends:
+        enabled && syncConfig.transport === 'off'
+          ? false
+          : syncConfig.showDemoFriends,
+      roomCode:
+        enabled && !syncConfig.roomCode.trim()
+          ? 'love520'
+          : syncConfig.roomCode,
+    });
+  };
+
+  const copyText = async (key: string, text: string, toastMsg: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      onToast(toastMsg);
+      window.setTimeout(() => {
+        setCopiedKey((cur) => (cur === key ? null : cur));
+      }, 2000);
+    } catch {
+      onToast('复制失败，请手动选中复制');
+    }
+  };
+
+  const handleCopyInviteCode = () => {
+    if (!canGenerateInvite || syncConfig.transport === 'off') return;
+    const code = encodeInviteCode({
+      transport: syncConfig.transport,
+      roomCode: syncConfig.roomCode.trim(),
+      supabaseUrl: syncConfig.supabaseUrl.trim(),
+      supabaseAnonKey: syncConfig.supabaseAnonKey.trim(),
+    });
+    copyText('code', code, '已复制情侣口令！发给另一半粘贴到「加入」框即可 💕');
+  };
+
+  const handleCopyInviteUrl = () => {
+    if (!canGenerateInvite || syncConfig.transport === 'off') return;
+    const url = buildInviteUrl({
+      transport: syncConfig.transport,
+      roomCode: syncConfig.roomCode.trim(),
+      supabaseUrl: syncConfig.supabaseUrl.trim(),
+      supabaseAnonKey: syncConfig.supabaseAnonKey.trim(),
+    });
+    copyText('url', url, '已复制邀请链接！发给对方打开即可加入 💕');
+  };
+
+  const handleJoinByInvite = () => {
+    const decoded = decodeInviteCode(joinInput);
+    if (!decoded) {
+      onToast('口令或链接格式无效，请检查后重试');
+      return;
+    }
+    onUpdateSyncConfig({
+      ...syncConfig,
+      enabled: true,
+      transport: decoded.transport,
+      roomCode: decoded.roomCode,
+      supabaseUrl: decoded.supabaseUrl ?? syncConfig.supabaseUrl,
+      supabaseAnonKey: decoded.supabaseAnonKey ?? syncConfig.supabaseAnonKey,
+      showDemoFriends: false,
+    });
+    setJoinInput('');
+    onToast(`已加入房间「${decoded.roomCode}」🎉`);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/65 p-3 backdrop-blur-sm sm:items-center">
+      <div className="zen-pop-in glass-card max-h-[88vh] w-full max-w-md overflow-y-auto rounded-3xl p-5 text-white no-scrollbar">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-base font-black">设置 · 联机与后台保活</h2>
+            <p className="text-[11px] text-slate-400">情侣实时互通 · 息屏守护 · 城市定位</p>
+          </div>
+          <button
+            onClick={onClose}
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-slate-300 hover:bg-white/20"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Tab Bar */}
+        <div className="mt-4 grid grid-cols-3 gap-1 rounded-2xl bg-slate-950/60 p-1">
+          {(
+            [
+              { id: 'sync', label: '💑 情侣联机' },
+              { id: 'keepalive', label: '🔋 后台保活' },
+              { id: 'map', label: '📍 城市定位' },
+            ] as Array<{ id: TabId; label: string }>
+          ).map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setTab(t.id)}
+              className={`rounded-xl py-2 text-xs font-bold transition ${
+                tab === t.id
+                  ? 'bg-gradient-to-r from-indigo-500 to-pink-500 text-white shadow'
+                  : 'text-slate-300 hover:bg-white/10'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {/* TAB 1: Real-Time Bidirectional Sync */}
+        {tab === 'sync' && (
+          <div className="mt-4 space-y-3">
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: 'off', label: '关闭联机', sub: '单机演示' },
+                  { id: 'local-room', label: '双窗口体验', sub: '免注册秒测' },
+                  { id: 'supabase', label: '云端互通', sub: '双手机真机' },
+                ] as Array<{ id: SyncTransport; label: string; sub: string }>
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  onClick={() => setTransport(opt.id)}
+                  className={`rounded-2xl border p-2.5 text-center transition ${
+                    syncConfig.transport === opt.id
+                      ? 'border-pink-400 bg-pink-500/20 text-white'
+                      : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                  }`}
+                >
+                  <div className="text-xs font-black">{opt.label}</div>
+                  <div className="mt-0.5 text-[10px] opacity-75">{opt.sub}</div>
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2 rounded-2xl bg-white/5 px-3 py-2 text-[11px] text-slate-200">
+              <Cloud className="h-4 w-4 shrink-0 text-sky-300" />
+              <span>{syncStatus.message}</span>
+            </div>
+
+            {syncConfig.transport !== 'off' && (
+              <div className="space-y-2.5 rounded-2xl border border-white/10 bg-white/5 p-3">
+                <div>
+                  <label className="mb-1 block text-[10px] font-bold text-slate-400">
+                    你们的专属房间暗号
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="例如：love520"
+                    value={syncConfig.roomCode}
+                    onChange={(e) =>
+                      onUpdateSyncConfig({ ...syncConfig, roomCode: e.target.value })
+                    }
+                    className="w-full rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2 text-xs font-bold text-white placeholder:text-slate-500 focus:border-pink-400 focus:outline-none"
+                  />
+                </div>
+
+                {syncConfig.transport === 'supabase' && (
+                  <>
+                    <input
+                      type="text"
+                      placeholder="Supabase Project URL (https://xxx.supabase.co)"
+                      value={syncConfig.supabaseUrl}
+                      onChange={(e) =>
+                        onUpdateSyncConfig({ ...syncConfig, supabaseUrl: e.target.value })
+                      }
+                      className="w-full rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-indigo-400 focus:outline-none"
+                    />
+                    <input
+                      type="password"
+                      placeholder="Supabase Anon Public Key"
+                      value={syncConfig.supabaseAnonKey}
+                      onChange={(e) =>
+                        onUpdateSyncConfig({ ...syncConfig, supabaseAnonKey: e.target.value })
+                      }
+                      className="w-full rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-indigo-400 focus:outline-none"
+                    />
+                    <p className="text-[10px] text-slate-400">
+                      建表脚本见项目 <code className="text-indigo-300">supabase/schema.sql</code>（免费档 0 元，两人用绰绰有余）。
+                    </p>
+                  </>
+                )}
+
+                {syncConfig.transport === 'local-room' && (
+                  <p className="text-[10px] text-sky-200/90">
+                    💡 复制下方链接到<strong>另一个浏览器标签页</strong>打开，两边就能立刻互相看见移动、头像、气泡和表情轰炸，无需注册任何账号！
+                  </p>
+                )}
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    onClick={handleCopyInviteCode}
+                    disabled={!canGenerateInvite}
+                    className="flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-pink-500 to-purple-500 py-2.5 text-xs font-black text-white shadow disabled:opacity-40"
+                  >
+                    {copiedKey === 'code' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    <span>{copiedKey === 'code' ? '已复制口令' : '复制情侣口令'}</span>
+                  </button>
+                  <button
+                    onClick={handleCopyInviteUrl}
+                    disabled={!canGenerateInvite}
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-white/20 bg-white/10 py-2.5 text-xs font-bold text-white hover:bg-white/20 disabled:opacity-40"
+                  >
+                    {copiedKey === 'url' ? <Check className="h-3.5 w-3.5" /> : <Link2 className="h-3.5 w-3.5" />}
+                    <span>{copiedKey === 'url' ? '已复制链接' : '复制邀请链接'}</span>
+                  </button>
+                </div>
+
+                {isLocalhost && syncConfig.transport === 'supabase' && (
+                  <p className="text-[10px] text-amber-200/90">
+                    ⚠️ 当前为本机地址，跨手机请发<strong>「复制情侣口令」</strong>（对方在已部署的 HTTPS 网址或安卓 APK 里粘贴加入）。
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Toggle Demo Friends */}
+            <div className="flex items-center justify-between rounded-2xl bg-white/5 px-3 py-2.5">
+              <div>
+                <div className="text-xs font-bold text-white">显示演示假人好友</div>
+                <div className="text-[10px] text-slate-400">
+                  和女朋友联机时可关闭，地图上只留你们俩 💕
+                </div>
+              </div>
+              <button
+                onClick={() =>
+                  onUpdateSyncConfig({
+                    ...syncConfig,
+                    showDemoFriends: !syncConfig.showDemoFriends,
+                  })
+                }
+                className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
+                  syncConfig.showDemoFriends ? 'bg-indigo-500' : 'bg-white/20'
+                }`}
+              >
+                <div
+                  className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                    syncConfig.showDemoFriends ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* Paste Invite Box */}
+            <div className="rounded-2xl border border-white/10 bg-white/5 p-3">
+              <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold text-slate-200">
+                <Link2 className="h-3.5 w-3.5 text-pink-300" />
+                <span>收到对方的邀请链接/口令？</span>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  placeholder="粘贴链接或 ZENPOP:... 口令"
+                  value={joinInput}
+                  onChange={(e) => setJoinInput(e.target.value)}
+                  className="flex-1 rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-pink-400 focus:outline-none"
+                />
+                <button
+                  onClick={handleJoinByInvite}
+                  disabled={!joinInput.trim()}
+                  className="rounded-xl bg-white/15 px-3 py-2 text-xs font-bold text-white hover:bg-white/25 disabled:opacity-40"
+                >
+                  加入
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 2: Android Background Keep-Alive */}
+        {tab === 'keepalive' && (
+          <div className="mt-4 space-y-3">
+            <div className="rounded-2xl border border-sky-400/25 bg-sky-500/10 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Shield className="h-5 w-5 text-sky-300" />
+                  <div>
+                    <div className="text-xs font-black text-white">
+                      后台息屏持续定位守护
+                    </div>
+                    <div className="text-[10px] text-sky-200/80">
+                      {bgStatus.supportedNative
+                        ? bgEnabled
+                          ? '原生 Android 前台定位服务已开启（免 GMS）'
+                          : '点击开启以在锁屏后继续上报位置'
+                        : bgEnabled
+                          ? bgStatus.wakeLockActive
+                            ? '网页防休眠常亮已开启（装 APK 后支持真息屏后台）'
+                            : '已开启守护状态（浏览器锁屏后会暂停定位）'
+                          : '网页预览模式支持屏幕常亮；Android APK 支持息屏常驻定位'}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  onClick={() => onToggleBgKeepAlive(!bgEnabled)}
+                  className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
+                    bgEnabled ? 'bg-sky-500' : 'bg-white/20'
+                  }`}
+                >
+                  <div
+                    className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                      bgEnabled ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <div className="mb-1.5 text-xs font-bold text-slate-200">定位上报频率</div>
+              <div className="grid grid-cols-3 gap-2">
+                {(['saver', 'balanced', 'precise'] as BackgroundKeepAliveMode[]).map((m) => {
+                  const info = KEEP_ALIVE_INTERVALS[m];
+                  return (
+                    <button
+                      key={m}
+                      onClick={() => onChangeBgMode(m)}
+                      className={`rounded-2xl border p-2.5 text-center transition ${
+                        bgMode === m
+                          ? 'border-sky-400 bg-sky-500/20 text-white'
+                          : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      <div className="text-xs font-black">{info.label}</div>
+                      <div className="mt-0.5 text-[10px] text-slate-300">{info.desc}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {bgStatus.supportedNative && (
+              <button
+                onClick={openAndroidBatterySettings}
+                className="flex w-full items-center justify-center gap-1.5 rounded-2xl border border-amber-400/40 bg-amber-500/20 py-2.5 text-xs font-bold text-amber-100 hover:bg-amber-500/30"
+              >
+                <Battery className="h-4 w-4" />
+                <span>
+                  {bgStatus.ignoringBatteryOptimizations
+                    ? '已加入电池优化白名单 ✓'
+                    : '打开电池白名单设置（防止杀后台）'}
+                </span>
+              </button>
+            )}
+
+            <div className="rounded-2xl bg-white/5 p-3 text-[11px] leading-relaxed text-slate-300">
+              <div className="mb-1 flex items-center gap-1.5 font-bold text-white">
+                <Smartphone className="h-3.5 w-3.5 text-indigo-300" />
+                <span>国产安卓手机防杀后台小贴士</span>
+              </div>
+              <ul className="list-disc space-y-1 pl-4 text-[10px] text-slate-300/90">
+                <li><strong>权限选择：</strong>定位权限务必选「始终允许」，否则锁屏后系统会切断定位。</li>
+                <li><strong>小米 / Redmi：</strong>应用详情 → 省电策略 → 选「无限制」，并打开「自启动」。</li>
+                <li><strong>华为 / 荣耀：</strong>设置 → 应用启动管理 → 关闭自动管理，全开三项开关。</li>
+                <li><strong>OPPO / vivo：</strong>在最近任务界面下拉锁定 ZenPop 卡片，耗电管理选「允许后台高耗电」。</li>
+              </ul>
+            </div>
+
+            {/* iPhone Shortcuts Background Upload Card */}
+            <div className="rounded-2xl border border-pink-400/30 bg-pink-500/10 p-3 text-[11px] text-slate-200">
+              <div className="mb-1.5 flex items-center justify-between">
+                <div className="flex items-center gap-1.5 font-black text-pink-100">
+                  <span>🍎</span>
+                  <span>苹果 iPhone 后台自动上报（快捷指令）</span>
+                </div>
+                <span className="rounded-full bg-white/15 px-2 py-0.5 text-[9px] font-bold text-pink-100">
+                  免越狱 · 0 元
+                </span>
+              </div>
+              <ol className="list-decimal space-y-1 pl-4 text-[10px] leading-relaxed text-slate-200/90">
+                <li>iPhone Safari 打开已部署网址 → 分享 → <strong>「添加到主屏幕」</strong>。</li>
+                <li>打开自带 <strong>「快捷指令 → 自动化」</strong>，选“到达/离开某地”或“充电时”触发。</li>
+                <li>添加动作：<code>获取当前位置</code> → <code>获取电池状态</code> → <code>获取 URL 内容（POST / JSON）</code>。</li>
+              </ol>
+
+              {iosGuide.ready ? (
+                <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+                  <button
+                    onClick={() => copyText('ios-url', iosGuide.endpointUrl, '已复制上报 URL ✅')}
+                    className="flex items-center justify-center gap-1 rounded-xl bg-white/15 py-2 text-[10px] font-bold text-white hover:bg-white/25"
+                  >
+                    {copiedKey === 'ios-url' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                    <span>复制 URL</span>
+                  </button>
+                  <button
+                    onClick={() => copyText('ios-key', iosGuide.headers.apikey, '已复制 Anon Key ✅')}
+                    className="flex items-center justify-center gap-1 rounded-xl bg-white/15 py-2 text-[10px] font-bold text-white hover:bg-white/25"
+                  >
+                    {copiedKey === 'ios-key' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                    <span>复制 Key</span>
+                  </button>
+                  <button
+                    onClick={() => copyText('ios-json', iosGuide.jsonTemplate, '已复制 JSON 模板 ✅')}
+                    className="flex items-center justify-center gap-1 rounded-xl bg-pink-500/35 py-2 text-[10px] font-bold text-white hover:bg-pink-500/50"
+                  >
+                    {copiedKey === 'ios-json' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                    <span>JSON 模板</span>
+                  </button>
+                </div>
+              ) : (
+                <p className="mt-2 rounded-xl bg-slate-950/50 px-2.5 py-2 text-[10px] text-amber-200/90">
+                  先在「💑 情侣联机 → 云端互通」填好 Supabase URL、Anon Key 和房间暗号，这里会自动生成专属快捷指令参数。
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 3: City, GPS & Profile */}
+        {tab === 'map' && (
+          <div className="mt-4 space-y-3">
+            <button
+              onClick={() => {
+                onClose();
+                onOpenProfile();
+              }}
+              className="flex w-full items-center justify-between rounded-2xl border border-pink-400/30 bg-pink-500/15 px-3 py-2.5 text-left hover:bg-pink-500/25"
+            >
+              <div className="flex items-center gap-2">
+                <UserCircle className="h-5 w-5 text-pink-300" />
+                <div>
+                  <div className="text-xs font-bold text-white">修改我的头像、昵称与光环</div>
+                  <div className="text-[10px] text-pink-100/80">支持上传照片自动裁剪压缩</div>
+                </div>
+              </div>
+              <span className="text-xs font-bold text-pink-200">去编辑 →</span>
+            </button>
+
+            <div>
+              <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-slate-200">
+                <MapPin className="h-4 w-4 text-indigo-400" />
+                <span>切换体验城市（未开真实 GPS 时使用）</span>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {CITY_PRESETS.map((c) => (
+                  <button
+                    key={c.id}
+                    onClick={() => onSelectCity(c)}
+                    className={`rounded-xl border py-2 text-xs font-bold transition ${
+                      c.id === city.id
+                        ? 'border-indigo-400 bg-indigo-500/30 text-white'
+                        : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                    }`}
+                  >
+                    {c.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-white/5 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold text-white">使用设备真实 GPS 定位</div>
+                  <div className="text-[10px] text-slate-400">
+                    {gpsStatus === 'real'
+                      ? '已获取真实 GPS 坐标，并自动进行国内 GCJ-02 纠偏'
+                      : gpsStatus === 'denied'
+                        ? '未授予位置权限，已自动回退到模拟演示坐标'
+                        : '关闭时使用模拟坐标，便于电脑上体验漫步与联机'}
+                  </div>
+                </div>
+                <button
+                  onClick={() => onToggleRealGps(!useRealGps)}
+                  className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
+                    useRealGps ? 'bg-emerald-500' : 'bg-white/20'
+                  }`}
+                >
+                  <div
+                    className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                      useRealGps ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,880 @@
+import React, { useEffect, useRef } from 'react';
+import maplibregl, { type StyleSpecification } from 'maplibre-gl';
+import type {
+  FogCell,
+  Friend,
+  LatLng,
+  MapStyleId,
+  PingWave,
+  PrivacySettings,
+  UserState,
+} from '../types';
+import {
+  distanceMeters,
+  formatDistance,
+  formatSpeedLabel,
+  fromMapCoord,
+  toMapCoord,
+} from '../utils/coordTransform';
+import { resolveVisibleLocation } from '../utils/privacy';
+import { escapeHtml } from '../utils/avatar';
+
+interface ZenMapProps {
+  mapStyle: MapStyleId;
+  user: UserState;
+  friends: Friend[];
+  selectedFriendId: string | null;
+  privacy: PrivacySettings;
+  fogEnabled: boolean;
+  fogCells: Record<string, FogCell>;
+  pingWaves: PingWave[];
+  isSimWalk: boolean;
+  pitch3d: boolean;
+  cameraCommand: { seq: number; coord: LatLng; zoom?: number; pitch?: number } | null;
+  onSelectFriend: (friendId: string | null) => void;
+  onMapClickCoord: (wgsCoord: LatLng) => void;
+  onMapReady?: () => void;
+  onTileFallback?: () => void;
+  getFriendScreenPosRef: React.MutableRefObject<((friendId: string) => { x: number; y: number } | null) | null>;
+}
+
+function buildMapStyleSpec(styleId: MapStyleId): StyleSpecification {
+  if (styleId === 'amap-satellite') {
+    return {
+      version: 8,
+      sources: {
+        'amap-sat': {
+          type: 'raster',
+          tiles: [
+            'https://webst01.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}',
+            'https://webst02.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}',
+            'https://webst03.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}',
+            'https://webst04.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}',
+          ],
+          tileSize: 256,
+          maxzoom: 18,
+          attribution: '© 高德地图',
+        },
+        'amap-labels': {
+          type: 'raster',
+          tiles: [
+            'https://webst01.is.autonavi.com/appmaptile?style=8&x={x}&y={y}&z={z}',
+            'https://webst02.is.autonavi.com/appmaptile?style=8&x={x}&y={y}&z={z}',
+            'https://webst03.is.autonavi.com/appmaptile?style=8&x={x}&y={y}&z={z}',
+            'https://webst04.is.autonavi.com/appmaptile?style=8&x={x}&y={y}&z={z}',
+          ],
+          tileSize: 256,
+          maxzoom: 18,
+        },
+      },
+      layers: [
+        { id: 'sat-bg', type: 'background', paint: { 'background-color': '#0b1120' } },
+        { id: 'sat-layer', type: 'raster', source: 'amap-sat', minzoom: 0, maxzoom: 20 },
+        { id: 'sat-labels', type: 'raster', source: 'amap-labels', minzoom: 0, maxzoom: 20 },
+      ],
+    };
+  }
+
+  if (styleId === 'osm-global') {
+    return {
+      version: 8,
+      sources: {
+        carto: {
+          type: 'raster',
+          tiles: [
+            'https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+            'https://b.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+            'https://c.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+          ],
+          tileSize: 256,
+          maxzoom: 19,
+          attribution: '© OpenStreetMap · CARTO',
+        },
+      },
+      layers: [
+        { id: 'osm-bg', type: 'background', paint: { 'background-color': '#0f172a' } },
+        { id: 'osm-layer', type: 'raster', source: 'carto', minzoom: 0, maxzoom: 20 },
+      ],
+    };
+  }
+
+  // amap-vivid & amap-dark share Amap high-DPI street tiles (style=8, scale=2)
+  return {
+    version: 8,
+    sources: {
+      amap: {
+        type: 'raster',
+        tiles: [
+          'https://webrd01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=8&x={x}&y={y}&z={z}',
+          'https://webrd02.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=8&x={x}&y={y}&z={z}',
+          'https://webrd03.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=8&x={x}&y={y}&z={z}',
+          'https://webrd04.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=8&x={x}&y={y}&z={z}',
+        ],
+        tileSize: 256,
+        maxzoom: 18,
+        attribution: '© 高德地图',
+      },
+    },
+    layers: [
+      { id: 'amap-bg', type: 'background', paint: { 'background-color': '#0f172a' } },
+      { id: 'amap-layer', type: 'raster', source: 'amap', minzoom: 0, maxzoom: 20 },
+    ],
+  };
+}
+
+/** Generate a GeoJSON polygon approximating a circle of `radiusMeters` around WGS-84 `center`. */
+function createCirclePolygon(
+  center: LatLng,
+  radiusMeters: number,
+  mapStyle: MapStyleId,
+  segments = 48,
+): GeoJSON.Feature<GeoJSON.Polygon> {
+  const coords: Array<[number, number]> = [];
+  for (let i = 0; i <= segments; i++) {
+    const angle = (i / segments) * Math.PI * 2;
+    const dLat = (Math.sin(angle) * radiusMeters) / 111320;
+    const dLng =
+      (Math.cos(angle) * radiusMeters) /
+      (111320 * Math.cos((center.lat * Math.PI) / 180));
+    const p = toMapCoord({ lat: center.lat + dLat, lng: center.lng + dLng }, mapStyle);
+    coords.push([p.lng, p.lat]);
+  }
+  return {
+    type: 'Feature',
+    properties: {},
+    geometry: {
+      type: 'Polygon',
+      coordinates: [coords],
+    },
+  };
+}
+
+function renderAvatarInnerHtml(avatarUrl: string | null | undefined, emoji: string): string {
+  if (avatarUrl) {
+    return `<img src="${escapeHtml(avatarUrl)}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:9999px;" />`;
+  }
+  return escapeHtml(emoji || '😎');
+}
+
+function makeFriendMarkerDom(friend: Friend, isSelected: boolean): HTMLDivElement {
+  const root = document.createElement('div');
+  root.className = 'zen-marker-root';
+  root.dataset.friendId = friend.id;
+
+  const container = document.createElement('div');
+  container.className = 'zen-marker-inner';
+
+  const bubble = document.createElement('div');
+  bubble.className = 'zen-avatar-bubble';
+
+  const inner = document.createElement('div');
+  inner.className = 'zen-avatar-inner';
+  bubble.appendChild(inner);
+
+  const battery = document.createElement('div');
+  battery.className = 'zen-battery-badge';
+  bubble.appendChild(battery);
+
+  const speedBadge = document.createElement('div');
+  speedBadge.className = 'zen-speed-badge';
+  speedBadge.style.display = 'none';
+  bubble.appendChild(speedBadge);
+
+  const statusChip = document.createElement('div');
+  statusChip.className = 'zen-status-chip';
+  statusChip.style.display = 'none';
+
+  const pointer = document.createElement('div');
+  pointer.className = 'zen-marker-pointer';
+
+  const dot = document.createElement('div');
+  dot.className = 'zen-ground-dot';
+
+  const nameLabel = document.createElement('div');
+  nameLabel.className = 'zen-name-label';
+
+  container.appendChild(statusChip);
+  container.appendChild(bubble);
+  container.appendChild(pointer);
+  container.appendChild(dot);
+  container.appendChild(nameLabel);
+  root.appendChild(container);
+
+  updateFriendMarkerDom(root, friend, isSelected);
+  return root;
+}
+
+function updateFriendMarkerDom(root: HTMLDivElement, friend: Friend, isSelected: boolean): void {
+  const bubble = root.querySelector('.zen-avatar-bubble') as HTMLDivElement | null;
+  if (bubble) {
+    bubble.style.background = `linear-gradient(135deg, ${friend.colorFrom}, ${friend.colorTo})`;
+    bubble.style.opacity = friend.isRealFriend && friend.isOnline === false ? '0.68' : '1';
+  }
+
+  const inner = root.querySelector('.zen-avatar-inner') as HTMLDivElement | null;
+  if (inner) {
+    const key = friend.avatarUrl ?? `emoji:${friend.emoji}`;
+    if (inner.dataset.avatarKey !== key) {
+      inner.dataset.avatarKey = key;
+      inner.style.overflow = 'hidden';
+      inner.innerHTML = renderAvatarInnerHtml(friend.avatarUrl, friend.emoji);
+    }
+  }
+
+  const nameLabel = root.querySelector('.zen-name-label') as HTMLDivElement | null;
+  if (nameLabel) {
+    const onlinePrefix = friend.isRealFriend ? (friend.isOnline === false ? '⚪ ' : '🟢 ') : '';
+    nameLabel.textContent = `${onlinePrefix}${friend.name}`;
+  }
+
+  const battery = root.querySelector('.zen-battery-badge') as HTMLDivElement | null;
+  if (battery) {
+    battery.textContent = `${friend.isCharging ? '⚡' : ''}${friend.battery}%`;
+    battery.style.backgroundColor =
+      friend.battery <= 20 ? '#f43f5e' : friend.isCharging ? '#16a34a' : '#0284c7';
+  }
+
+  const speedBadge = root.querySelector('.zen-speed-badge') as HTMLDivElement | null;
+  if (speedBadge) {
+    if (friend.speedKmh >= 1.5) {
+      const info = formatSpeedLabel(friend.speedKmh);
+      speedBadge.textContent = `${info.emoji}${Math.round(friend.speedKmh)}`;
+      speedBadge.style.display = 'block';
+    } else {
+      speedBadge.style.display = 'none';
+    }
+  }
+
+  const statusChip = root.querySelector('.zen-status-chip') as HTMLDivElement | null;
+  if (statusChip) {
+    const hasFreshBubble =
+      Boolean(friend.statusBubble) &&
+      (!friend.statusBubbleExpiresAt || friend.statusBubbleExpiresAt > Date.now());
+    if (hasFreshBubble && (isSelected || friend.isRealFriend)) {
+      statusChip.textContent = friend.statusBubble;
+      statusChip.style.display = 'block';
+    } else if (friend.battery <= 20) {
+      statusChip.textContent = '⚠️ 低电量';
+      statusChip.style.display = 'block';
+    } else if (friend.isRealFriend && friend.privacyMode === 'blurred') {
+      statusChip.textContent = '🟡 模糊位置';
+      statusChip.style.display = 'block';
+    } else if (friend.isRealFriend && friend.privacyMode === 'frozen') {
+      statusChip.textContent = '🧊 已冻结';
+      statusChip.style.display = 'block';
+    } else {
+      statusChip.style.display = 'none';
+    }
+  }
+}
+
+function updateMeMarkerDom(root: HTMLDivElement, user: UserState): void {
+  const chip = root.querySelector('.zen-status-chip') as HTMLDivElement | null;
+  const bubble = root.querySelector('.zen-avatar-bubble') as HTMLDivElement | null;
+  const inner = root.querySelector('.zen-avatar-inner') as HTMLDivElement | null;
+  const label = root.querySelector('.zen-name-label') as HTMLDivElement | null;
+  const battery = root.querySelector('.zen-battery-badge') as HTMLDivElement | null;
+  const speedBadge = root.querySelector('.zen-speed-badge') as HTMLDivElement | null;
+
+  const grad = `linear-gradient(135deg, ${user.colorFrom || '#6366f1'}, ${user.colorTo || '#ec4899'})`;
+  if (bubble) bubble.style.background = grad;
+  if (label) {
+    label.style.background = grad;
+    label.textContent = user.name || '我';
+  }
+  if (inner) {
+    const key = user.avatarUrl ?? `emoji:${user.emoji}`;
+    if (inner.dataset.avatarKey !== key) {
+      inner.dataset.avatarKey = key;
+      inner.style.overflow = 'hidden';
+      inner.innerHTML = renderAvatarInnerHtml(user.avatarUrl, user.emoji);
+    }
+  }
+  if (battery) {
+    battery.textContent = `${user.isCharging ? '⚡' : ''}${user.battery}%`;
+    battery.style.backgroundColor =
+      user.battery <= 20 ? '#f43f5e' : user.isCharging ? '#16a34a' : '#0284c7';
+  }
+  if (speedBadge) {
+    if (user.speedKmh >= 1.5) {
+      const info = formatSpeedLabel(user.speedKmh);
+      speedBadge.textContent = `${info.emoji}${Math.round(user.speedKmh)}`;
+      speedBadge.style.display = 'block';
+    } else {
+      speedBadge.style.display = 'none';
+    }
+  }
+  if (chip) {
+    const active = Boolean(user.statusBubble) && user.statusBubbleExpiresAt > Date.now();
+    if (active) {
+      chip.textContent = user.statusBubble;
+      chip.style.display = 'block';
+    } else {
+      chip.style.display = 'none';
+    }
+  }
+}
+
+export const ZenMap: React.FC<ZenMapProps> = ({
+  mapStyle,
+  user,
+  friends,
+  selectedFriendId,
+  privacy,
+  fogEnabled,
+  fogCells,
+  pingWaves,
+  isSimWalk,
+  pitch3d,
+  cameraCommand,
+  onSelectFriend,
+  onMapClickCoord,
+  onMapReady,
+  getFriendScreenPosRef,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const fogCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const friendMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
+  const meMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const ghostMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const distBadgeMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const pingMarkersRef = useRef<Map<number, maplibregl.Marker>>(new Map());
+  const currentStyleRef = useRef<MapStyleId>(mapStyle);
+
+  const latestRef = useRef({
+    mapStyle,
+    user,
+    friends,
+    selectedFriendId,
+    privacy,
+    fogEnabled,
+    fogCells,
+    isSimWalk,
+    onSelectFriend,
+    onMapClickCoord,
+  });
+  latestRef.current = {
+    mapStyle,
+    user,
+    friends,
+    selectedFriendId,
+    privacy,
+    fogEnabled,
+    fogCells,
+    isSimWalk,
+    onSelectFriend,
+    onMapClickCoord,
+  };
+
+  useEffect(() => {
+    getFriendScreenPosRef.current = (friendId: string) => {
+      const map = mapRef.current;
+      const f = latestRef.current.friends.find((x) => x.id === friendId);
+      if (!map || !f) return null;
+      const p = toMapCoord(f.coord, latestRef.current.mapStyle);
+      const pt = map.project([p.lng, p.lat]);
+      return { x: pt.x, y: pt.y - 24 };
+    };
+  }, [getFriendScreenPosRef]);
+
+  const drawFog = () => {
+    const map = mapRef.current;
+    const canvas = fogCanvasRef.current;
+    if (!map || !canvas) return;
+
+    const { fogEnabled: enabled, fogCells: cells, mapStyle: style } = latestRef.current;
+    const rect = map.getContainer().getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    if (
+      canvas.width !== Math.round(rect.width * dpr) ||
+      canvas.height !== Math.round(rect.height * dpr)
+    ) {
+      canvas.width = Math.round(rect.width * dpr);
+      canvas.height = Math.round(rect.height * dpr);
+    }
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, rect.width, rect.height);
+    if (!enabled) return;
+
+    ctx.fillStyle = 'rgba(11, 18, 38, 0.72)';
+    ctx.fillRect(0, 0, rect.width, rect.height);
+
+    ctx.globalCompositeOperation = 'destination-out';
+    const zoom = map.getZoom();
+    const radiusPx = Math.max(12, Math.min(120, Math.pow(2, zoom - 14.5) * 44));
+
+    const values = Object.values(cells);
+    for (let i = 0; i < values.length; i++) {
+      const c = values[i];
+      const mapPt = toMapCoord({ lat: c.lat, lng: c.lng }, style);
+      const screen = map.project([mapPt.lng, mapPt.lat]);
+      if (
+        screen.x < -radiusPx ||
+        screen.x > rect.width + radiusPx ||
+        screen.y < -radiusPx ||
+        screen.y > rect.height + radiusPx
+      ) {
+        continue;
+      }
+      const grad = ctx.createRadialGradient(
+        screen.x,
+        screen.y,
+        radiusPx * 0.25,
+        screen.x,
+        screen.y,
+        radiusPx,
+      );
+      grad.addColorStop(0, 'rgba(0, 0, 0, 1)');
+      grad.addColorStop(0.62, 'rgba(0, 0, 0, 0.92)');
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(screen.x, screen.y, radiusPx, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  };
+
+  const syncOverlays = () => {
+    const map = mapRef.current;
+    if (!map || !map.isStyleLoaded()) return;
+
+    const {
+      mapStyle: style,
+      user: curUser,
+      friends: curFriends,
+      selectedFriendId: selId,
+      privacy: priv,
+    } = latestRef.current;
+
+    const ensureSource = (id: string, data: GeoJSON.FeatureCollection) => {
+      const existing = map.getSource(id) as maplibregl.GeoJSONSource | undefined;
+      if (existing) {
+        existing.setData(data);
+        return true;
+      }
+      map.addSource(id, { type: 'geojson', data });
+      return false;
+    };
+
+    // 1. Privacy blur circles (for Me + any real friend in blurred mode)
+    const visibleLoc = resolveVisibleLocation(curUser.coord, priv);
+    const blurFeatures: GeoJSON.Feature[] = [];
+    if (visibleLoc.mode === 'blurred' && visibleLoc.blurRadiusMeters > 0) {
+      blurFeatures.push(createCirclePolygon(visibleLoc.coord, visibleLoc.blurRadiusMeters, style));
+    }
+    for (const f of curFriends) {
+      if (f.isRealFriend && f.privacyMode === 'blurred' && (f.blurRadiusMeters ?? 0) > 0) {
+        blurFeatures.push(createCirclePolygon(f.coord, f.blurRadiusMeters!, style));
+      }
+    }
+    const hasBlurSrc = ensureSource('zen-blur-src', {
+      type: 'FeatureCollection',
+      features: blurFeatures,
+    });
+    if (!hasBlurSrc) {
+      map.addLayer({
+        id: 'zen-blur-fill',
+        type: 'fill',
+        source: 'zen-blur-src',
+        paint: {
+          'fill-color': '#f59e0b',
+          'fill-opacity': 0.16,
+        },
+      });
+      map.addLayer({
+        id: 'zen-blur-line',
+        type: 'line',
+        source: 'zen-blur-src',
+        paint: {
+          'line-color': '#fbbf24',
+          'line-width': 2.5,
+          'line-dasharray': [3, 2],
+        },
+      });
+    }
+
+    // 2. Frozen tether line
+    const tetherFeatures: GeoJSON.Feature[] = [];
+    if (visibleLoc.isFrozen && priv.frozenCoord) {
+      const p1 = toMapCoord(curUser.coord, style);
+      const p2 = toMapCoord(priv.frozenCoord, style);
+      tetherFeatures.push({
+        type: 'Feature',
+        properties: {},
+        geometry: {
+          type: 'LineString',
+          coordinates: [
+            [p1.lng, p1.lat],
+            [p2.lng, p2.lat],
+          ],
+        },
+      });
+    }
+    const hasTetherSrc = ensureSource('zen-tether-src', {
+      type: 'FeatureCollection',
+      features: tetherFeatures,
+    });
+    if (!hasTetherSrc) {
+      map.addLayer({
+        id: 'zen-tether-line',
+        type: 'line',
+        source: 'zen-tether-src',
+        paint: {
+          'line-color': '#38bdf8',
+          'line-width': 2.5,
+          'line-dasharray': [2, 2],
+          'line-opacity': 0.9,
+        },
+      });
+    }
+
+    // 3. Selected friend glowing connection line
+    const linkFeatures: GeoJSON.Feature[] = [];
+    const selFriend = selId ? curFriends.find((f) => f.id === selId) : null;
+    if (selFriend) {
+      const p1 = toMapCoord(curUser.coord, style);
+      const p2 = toMapCoord(selFriend.coord, style);
+      linkFeatures.push({
+        type: 'Feature',
+        properties: {},
+        geometry: {
+          type: 'LineString',
+          coordinates: [
+            [p1.lng, p1.lat],
+            [p2.lng, p2.lat],
+          ],
+        },
+      });
+    }
+    const hasLinkSrc = ensureSource('zen-link-src', {
+      type: 'FeatureCollection',
+      features: linkFeatures,
+    });
+    if (!hasLinkSrc) {
+      map.addLayer({
+        id: 'zen-link-glow',
+        type: 'line',
+        source: 'zen-link-src',
+        paint: {
+          'line-color': '#a855f7',
+          'line-width': 6,
+          'line-opacity': 0.35,
+        },
+      });
+      map.addLayer({
+        id: 'zen-link-core',
+        type: 'line',
+        source: 'zen-link-src',
+        paint: {
+          'line-color': '#f0abfc',
+          'line-width': 2.5,
+          'line-dasharray': [2, 1.5],
+        },
+      });
+    }
+  };
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const initCenter = toMapCoord(latestRef.current.user.coord, latestRef.current.mapStyle);
+    const map = new maplibregl.Map({
+      container,
+      style: buildMapStyleSpec(latestRef.current.mapStyle),
+      center: [initCenter.lng, initCenter.lat],
+      zoom: 14.5,
+      pitch: 42,
+      bearing: 0,
+      maxZoom: 18,
+      minZoom: 3,
+      attributionControl: { compact: true },
+    });
+    mapRef.current = map;
+
+    const fogCanvas = document.createElement('canvas');
+    fogCanvas.className = 'zen-fog-canvas';
+    map.getCanvasContainer().appendChild(fogCanvas);
+    fogCanvasRef.current = fogCanvas;
+
+    map.on('load', () => {
+      syncOverlays();
+      drawFog();
+      onMapReady?.();
+    });
+
+    map.on('styledata', () => {
+      syncOverlays();
+      drawFog();
+    });
+
+    map.on('move', drawFog);
+    map.on('zoom', drawFog);
+    map.on('resize', drawFog);
+
+    map.on('click', (e) => {
+      const target = e.originalEvent.target as HTMLElement | null;
+      if (target && target.closest('.maplibregl-marker')) return;
+      if (latestRef.current.isSimWalk) {
+        const wgs = fromMapCoord({ lat: e.lngLat.lat, lng: e.lngLat.lng }, latestRef.current.mapStyle);
+        latestRef.current.onMapClickCoord(wgs);
+      } else {
+        latestRef.current.onSelectFriend(null);
+      }
+    });
+
+    return () => {
+      friendMarkersRef.current.forEach((m) => m.remove());
+      friendMarkersRef.current.clear();
+      pingMarkersRef.current.forEach((m) => m.remove());
+      pingMarkersRef.current.clear();
+      meMarkerRef.current?.remove();
+      meMarkerRef.current = null;
+      ghostMarkerRef.current?.remove();
+      ghostMarkerRef.current = null;
+      distBadgeMarkerRef.current?.remove();
+      distBadgeMarkerRef.current = null;
+      fogCanvas.remove();
+      map.remove();
+      mapRef.current = null;
+      fogCanvasRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || currentStyleRef.current === mapStyle) return;
+    currentStyleRef.current = mapStyle;
+    map.setStyle(buildMapStyleSpec(mapStyle));
+  }, [mapStyle]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const targetPitch = fogEnabled ? 0 : pitch3d ? 42 : 0;
+    map.easeTo({ pitch: targetPitch, duration: 420 });
+    drawFog();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fogEnabled, pitch3d]);
+
+  useEffect(() => {
+    drawFog();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fogCells, mapStyle]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !cameraCommand) return;
+    const p = toMapCoord(cameraCommand.coord, mapStyle);
+    const defaultPitch = fogEnabled ? 0 : pitch3d ? 42 : 0;
+    map.flyTo({
+      center: [p.lng, p.lat],
+      zoom: cameraCommand.zoom ?? Math.max(map.getZoom(), 14.8),
+      pitch: cameraCommand.pitch ?? defaultPitch,
+      duration: 750,
+      essential: true,
+    });
+  }, [cameraCommand, mapStyle, fogEnabled, pitch3d]);
+
+  // Sync Me marker & ghost/frozen marker
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const p = toMapCoord(user.coord, mapStyle);
+    const vis = resolveVisibleLocation(user.coord, privacy);
+
+    if (!meMarkerRef.current) {
+      const root = document.createElement('div');
+      root.className = 'zen-marker-root';
+      root.innerHTML = `
+        <div class="zen-marker-inner">
+          <div class="zen-pulse-ring" style="background: rgba(99, 102, 241, 0.28); border: 2px solid rgba(129, 140, 248, 0.58);"></div>
+          <div class="zen-status-chip" style="display:none; background:rgba(236,72,153,0.92); border-color:rgba(255,255,255,0.4);"></div>
+          <div class="zen-avatar-bubble">
+            <div class="zen-avatar-inner" style="background:#1e1b4b;"></div>
+            <div class="zen-battery-badge"></div>
+            <div class="zen-speed-badge" style="display:none;"></div>
+          </div>
+          <div class="zen-marker-pointer"></div>
+          <div class="zen-ground-dot"></div>
+          <div class="zen-name-label"></div>
+        </div>
+      `;
+      updateMeMarkerDom(root, user);
+      const marker = new maplibregl.Marker({ element: root, anchor: 'bottom' })
+        .setLngLat([p.lng, p.lat])
+        .addTo(map);
+      marker.getElement().classList.add('zen-marker-me');
+      meMarkerRef.current = marker;
+    } else {
+      meMarkerRef.current.setLngLat([p.lng, p.lat]);
+      updateMeMarkerDom(meMarkerRef.current.getElement() as HTMLDivElement, user);
+    }
+
+    if (vis.isFrozen && privacy.frozenCoord) {
+      const gp = toMapCoord(privacy.frozenCoord, mapStyle);
+      if (!ghostMarkerRef.current) {
+        const el = document.createElement('div');
+        el.className = 'zen-marker-root';
+        el.innerHTML = `
+          <div class="zen-marker-inner">
+            <div class="zen-avatar-bubble" style="background: linear-gradient(135deg, #38bdf8, #0ea5e9); width:40px; height:40px; opacity:0.88;">
+              <div class="zen-avatar-inner" style="font-size:19px;">🧊</div>
+            </div>
+            <div class="zen-ground-dot"></div>
+            <div class="zen-name-label" style="background:rgba(14,165,233,0.85);">冻结位置</div>
+          </div>
+        `;
+        ghostMarkerRef.current = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+          .setLngLat([gp.lng, gp.lat])
+          .addTo(map);
+      } else {
+        ghostMarkerRef.current.setLngLat([gp.lng, gp.lat]);
+      }
+    } else if (ghostMarkerRef.current) {
+      ghostMarkerRef.current.remove();
+      ghostMarkerRef.current = null;
+    }
+
+    syncOverlays();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    user.coord,
+    user.emoji,
+    user.avatarUrl,
+    user.name,
+    user.colorFrom,
+    user.colorTo,
+    user.battery,
+    user.isCharging,
+    user.speedKmh,
+    user.statusBubble,
+    user.statusBubbleExpiresAt,
+    privacy,
+    mapStyle,
+  ]);
+
+  // Sync Friend markers & midpoint distance badge
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const liveIds = new Set(friends.map((f) => f.id));
+    friendMarkersRef.current.forEach((m, id) => {
+      if (!liveIds.has(id)) {
+        m.remove();
+        friendMarkersRef.current.delete(id);
+      }
+    });
+
+    friends.forEach((f) => {
+      const p = toMapCoord(f.coord, mapStyle);
+      const isSelected = f.id === selectedFriendId;
+      const existing = friendMarkersRef.current.get(f.id);
+
+      if (!existing) {
+        const el = makeFriendMarkerDom(f, isSelected);
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          latestRef.current.onSelectFriend(f.id);
+        });
+        const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+          .setLngLat([p.lng, p.lat])
+          .addTo(map);
+        if (isSelected) marker.getElement().classList.add('zen-marker-selected');
+        friendMarkersRef.current.set(f.id, marker);
+      } else {
+        existing.setLngLat([p.lng, p.lat]);
+        updateFriendMarkerDom(existing.getElement() as HTMLDivElement, f, isSelected);
+        existing.getElement().classList.toggle('zen-marker-selected', isSelected);
+      }
+    });
+
+    const selFriend = selectedFriendId ? friends.find((f) => f.id === selectedFriendId) : null;
+    if (selFriend) {
+      const p1 = toMapCoord(user.coord, mapStyle);
+      const p2 = toMapCoord(selFriend.coord, mapStyle);
+      const midLng = (p1.lng + p2.lng) / 2;
+      const midLat = (p1.lat + p2.lat) / 2;
+      const distText = formatDistance(distanceMeters(user.coord, selFriend.coord));
+
+      if (!distBadgeMarkerRef.current) {
+        const badge = document.createElement('div');
+        badge.className =
+          'rounded-full border border-fuchsia-300/60 bg-slate-950/88 px-2.5 py-0.5 text-[11px] font-black text-fuchsia-200 shadow-lg pointer-events-none';
+        badge.textContent = distText;
+        distBadgeMarkerRef.current = new maplibregl.Marker({ element: badge, anchor: 'center' })
+          .setLngLat([midLng, midLat])
+          .addTo(map);
+      } else {
+        distBadgeMarkerRef.current.getElement().textContent = distText;
+        distBadgeMarkerRef.current.setLngLat([midLng, midLat]);
+      }
+    } else if (distBadgeMarkerRef.current) {
+      distBadgeMarkerRef.current.remove();
+      distBadgeMarkerRef.current = null;
+    }
+
+    syncOverlays();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [friends, selectedFriendId, user.coord, mapStyle]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const activeIds = new Set(pingWaves.map((w) => w.id));
+    pingMarkersRef.current.forEach((m, id) => {
+      if (!activeIds.has(id)) {
+        m.remove();
+        pingMarkersRef.current.delete(id);
+      }
+    });
+
+    pingWaves.forEach((w) => {
+      if (pingMarkersRef.current.has(w.id)) return;
+      const p = toMapCoord(w.coord, mapStyle);
+      const el = document.createElement('div');
+      el.style.pointerEvents = 'none';
+      el.innerHTML = `
+        <div style="position:relative;width:1px;height:1px;">
+          <div class="zen-ping-wave" style="color:${w.color};"></div>
+          <div class="zen-ping-wave" style="color:${w.color}; animation-delay:0.25s;"></div>
+        </div>
+      `;
+      const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+        .setLngLat([p.lng, p.lat])
+        .addTo(map);
+      pingMarkersRef.current.set(w.id, marker);
+    });
+  }, [pingWaves, mapStyle]);
+
+  const wrapperClass =
+    mapStyle === 'amap-dark'
+      ? 'zen-map-dark'
+      : mapStyle === 'amap-vivid'
+        ? 'zen-map-vivid'
+        : '';
+
+  return (
+    <div className={`relative h-full w-full ${wrapperClass}`}>
+      <div
+        ref={containerRef}
+        className={`h-full w-full ${isSimWalk ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}`}
+      />
+      {isSimWalk && (
+        <div className="pointer-events-none fixed left-1/2 top-[98px] z-20 -translate-x-1/2 rounded-full border border-sky-400/50 bg-slate-950/80 px-3 py-1 text-[11px] font-bold text-sky-200 shadow-lg backdrop-blur-md">
+          点击地图任意位置，模拟漫步过去并擦开迷雾
+        </div>
+      )}
+    </div>
+  );
+};

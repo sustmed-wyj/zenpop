@@ -1,0 +1,1267 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ZenMap } from './components/ZenMap';
+import { TopHud } from './components/TopHud';
+import { BottomDock } from './components/BottomDock';
+import { FriendSheet } from './components/FriendSheet';
+import { EmojiBombCanvas } from './components/EmojiBombOverlay';
+import { BumpModal } from './components/BumpModal';
+import { PrivacyModal } from './components/PrivacyModal';
+import { FogStatsSheet } from './components/FogStatsSheet';
+import { SettingsModal } from './components/SettingsModal';
+import { ProfileModal } from './components/ProfileModal';
+import { BubbleComposer } from './components/BubbleComposer';
+import type {
+  BackgroundKeepAliveMode,
+  BackgroundStatus,
+  BumpEvent,
+  CityPreset,
+  EmojiParticle,
+  FogCell,
+  Friend,
+  IncomingReaction,
+  LatLng,
+  MapStyleId,
+  PingWave,
+  PrivacyMode,
+  PrivacySettings,
+  SyncConfig,
+  UserProfile,
+  UserState,
+} from './types';
+import { bearingDegrees, distanceMeters } from './utils/coordTransform';
+import { DEFAULT_PRIVACY_SETTINGS, getEffectivePrivacyMode } from './utils/privacy';
+import { playBump, playFreeze, playPing, playPop, setSoundMuted } from './utils/sound';
+import { decodeInviteCode } from './utils/invite';
+import { addVisitedPoint, computeFogStats, seedStarterFog } from './services/fogOfWar';
+import {
+  buildExploreLoop,
+  CITY_PRESETS,
+  createDemoFriends,
+  pickFriendReply,
+  tickDemoFriends,
+} from './services/simulation';
+import {
+  readBatteryInfo,
+  requestCurrentPosition,
+  startPositionWatch,
+  triggerHaptic,
+} from './services/locationService';
+import {
+  getBackgroundKeepAliveStatus,
+  listenNativeBackgroundLocation,
+  startBackgroundKeepAlive,
+  stopBackgroundKeepAlive,
+  updateBackgroundKeepAlive,
+} from './services/backgroundLocation';
+import { loadJson, saveJson } from './services/storage';
+import {
+  buildPublishableLocation,
+  DEFAULT_SYNC_CONFIG,
+  getOrCreateUserId,
+  RealtimeSyncClient,
+} from './services/syncService';
+
+const MAP_STYLES: MapStyleId[] = ['amap-vivid', 'amap-dark', 'amap-satellite', 'osm-global'];
+const STORAGE_KEYS = {
+  cityId: 'zenpop:cityId',
+  mapStyle: 'zenpop:mapStyle',
+  privacy: 'zenpop:privacy',
+  fogCells: 'zenpop:fogCells',
+  syncConfig: 'zenpop:syncConfig',
+  profile: 'zenpop:profile',
+  tabProfile: 'zenpop:tabProfile',
+  bgEnabled: 'zenpop:bgEnabled',
+  bgMode: 'zenpop:bgMode',
+};
+
+function loadTabProfile(): UserProfile | null {
+  try {
+    const raw = sessionStorage.getItem(STORAGE_KEYS.tabProfile);
+    if (!raw) return null;
+    return JSON.parse(raw) as UserProfile;
+  } catch {
+    return null;
+  }
+}
+
+function saveTabProfile(profile: UserProfile): void {
+  try {
+    sessionStorage.setItem(STORAGE_KEYS.tabProfile, JSON.stringify(profile));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+const DEFAULT_CITY = CITY_PRESETS[0];
+
+const DEFAULT_PROFILE: UserProfile = {
+  id: 'me',
+  name: '我',
+  emoji: '😎',
+  avatarUrl: null,
+  colorFrom: '#6366f1',
+  colorTo: '#ec4899',
+};
+
+export function App() {
+  const [city, setCity] = useState<CityPreset>(DEFAULT_CITY);
+  const [mapStyle, setMapStyle] = useState<MapStyleId>('amap-vivid');
+  const [soundMuted, setSoundMutedState] = useState(false);
+
+  const [user, setUser] = useState<UserState>(() => ({
+    id: getOrCreateUserId('off'),
+    name: DEFAULT_PROFILE.name,
+    emoji: DEFAULT_PROFILE.emoji,
+    avatarUrl: DEFAULT_PROFILE.avatarUrl,
+    colorFrom: DEFAULT_PROFILE.colorFrom,
+    colorTo: DEFAULT_PROFILE.colorTo,
+    coord: DEFAULT_CITY.center,
+    speedKmh: 0,
+    heading: 0,
+    battery: 88,
+    isCharging: false,
+    isRealGps: false,
+    gpsStatus: 'sim',
+    accuracyMeters: 15,
+    lastUpdatedMs: Date.now(),
+    statusBubble: '',
+    statusBubbleExpiresAt: 0,
+  }));
+
+  const [demoFriends, setDemoFriends] = useState<Friend[]>(() =>
+    createDemoFriends(DEFAULT_CITY.center),
+  );
+  const [realFriends, setRealFriends] = useState<Friend[]>([]);
+  const [selectedFriendId, setSelectedFriendId] = useState<string | null>(null);
+  const [privacy, setPrivacy] = useState<PrivacySettings>(DEFAULT_PRIVACY_SETTINGS);
+  const [fogEnabled, setFogEnabled] = useState(false);
+  const [fogCells, setFogCells] = useState<Record<string, FogCell>>(() =>
+    seedStarterFog(DEFAULT_CITY.center),
+  );
+  const [autoExplore, setAutoExplore] = useState(false);
+  const [isSimWalk, setIsSimWalk] = useState(false);
+  const [pitch3d, setPitch3d] = useState(true);
+  const [useRealGps, setUseRealGps] = useState(false);
+
+  const [showPrivacyModal, setShowPrivacyModal] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showProfileModal, setShowProfileModal] = useState(false);
+  const [showBubbleComposer, setShowBubbleComposer] = useState(false);
+  const [bumpEvent, setBumpEvent] = useState<BumpEvent | null>(null);
+  const [pingWaves, setPingWaves] = useState<PingWave[]>([]);
+  const [toast, setToast] = useState<string | null>(null);
+  const [shaking, setShaking] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [syncConfig, setSyncConfig] = useState<SyncConfig>(DEFAULT_SYNC_CONFIG);
+
+  const [bgEnabled, setBgEnabled] = useState(false);
+  const [bgMode, setBgMode] = useState<BackgroundKeepAliveMode>('balanced');
+  const [bgStatus, setBgStatus] = useState<BackgroundStatus>({
+    supportedNative: false,
+    running: false,
+    mode: 'balanced',
+    wakeLockActive: false,
+  });
+
+  const [cameraCommand, setCameraCommand] = useState<{
+    seq: number;
+    coord: LatLng;
+    zoom?: number;
+    pitch?: number;
+  } | null>(null);
+
+  const spawnQueueRef = useRef<EmojiParticle[]>([]);
+  const particleIdRef = useRef(1);
+  const pingIdRef = useRef(1);
+  const comboTimerRef = useRef<number | null>(null);
+  const lastBumpAtRef = useRef<Record<string, number>>({});
+  const walkTargetRef = useRef<LatLng | null>(null);
+  const exploreIndexRef = useRef(0);
+  const exploreLoopRef = useRef<LatLng[]>(buildExploreLoop(DEFAULT_CITY.center));
+  const getFriendScreenPosRef = useRef<((friendId: string) => { x: number; y: number } | null) | null>(
+    null,
+  );
+  const camSeqRef = useRef(1);
+  const syncClientRef = useRef<RealtimeSyncClient | null>(null);
+  const latestUserRef = useRef(user);
+  const latestPrivacyRef = useRef(privacy);
+  const latestSyncConfigRef = useRef(syncConfig);
+  const latestRealFriendsRef = useRef(realFriends);
+  latestUserRef.current = user;
+  latestPrivacyRef.current = privacy;
+  latestSyncConfigRef.current = syncConfig;
+  latestRealFriendsRef.current = realFriends;
+
+  const [comboState, setComboState] = useState<{ count: number; emoji: string; visible: boolean }>({
+    count: 0,
+    emoji: '🔥',
+    visible: false,
+  });
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => {
+      setToast((cur) => (cur === msg ? null : cur));
+    }, 2600);
+  }, []);
+
+  const flyTo = useCallback((coord: LatLng, zoom?: number, pitch?: number) => {
+    camSeqRef.current += 1;
+    setCameraCommand({ seq: camSeqRef.current, coord, zoom, pitch });
+  }, []);
+
+  const spawnEmojiBurst = useCallback(
+    (emoji: string, origin: { x: number; y: number }, count: number) => {
+      for (let i = 0; i < count; i++) {
+        const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.9;
+        const speed = 150 + Math.random() * 260;
+        spawnQueueRef.current.push({
+          id: particleIdRef.current++,
+          emoji,
+          x: origin.x + (Math.random() - 0.5) * 28,
+          y: origin.y + (Math.random() - 0.5) * 18,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 60,
+          size: 24 + Math.random() * 22,
+          rotation: (Math.random() - 0.5) * 0.6,
+          vRot: (Math.random() - 0.5) * 4.5,
+          opacity: 1,
+          life: 0,
+          maxLife: 1.05 + Math.random() * 0.55,
+        });
+      }
+    },
+    [],
+  );
+
+  // Merge real friends + optional demo friends cleanly
+  const friends = useMemo(() => {
+    if (!syncConfig.showDemoFriends) {
+      return realFriends;
+    }
+    const realIds = new Set(realFriends.map((f) => f.id));
+    return [...realFriends, ...demoFriends.filter((d) => !realIds.has(d.id))];
+  }, [realFriends, demoFriends, syncConfig.showDemoFriends]);
+
+  const publishSelfNow = useCallback((persistToDb: boolean = true) => {
+    const client = syncClientRef.current;
+    const cfg = latestSyncConfigRef.current;
+    if (!client || !cfg.enabled || cfg.transport === 'off' || !cfg.roomCode.trim()) return;
+    const snap = buildPublishableLocation(
+      cfg.roomCode.trim(),
+      latestUserRef.current,
+      latestPrivacyRef.current,
+      Date.now(),
+    );
+    client.publishLocation(snap, persistToDb).catch(() => undefined);
+  }, []);
+
+  // Load persisted preferences + auto-join `?invite=` URL parameter on mount
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const [
+        savedCityId,
+        savedStyle,
+        savedPrivacy,
+        savedFog,
+        savedSync,
+        savedProfile,
+        savedBgEnabled,
+        savedBgMode,
+      ] = await Promise.all([
+        loadJson<string | null>(STORAGE_KEYS.cityId, null),
+        loadJson<MapStyleId | null>(STORAGE_KEYS.mapStyle, null),
+        loadJson<PrivacySettings | null>(STORAGE_KEYS.privacy, null),
+        loadJson<Record<string, FogCell> | null>(STORAGE_KEYS.fogCells, null),
+        loadJson<SyncConfig | null>(STORAGE_KEYS.syncConfig, null),
+        loadJson<UserProfile | null>(STORAGE_KEYS.profile, null),
+        loadJson<boolean>(STORAGE_KEYS.bgEnabled, false),
+        loadJson<BackgroundKeepAliveMode>(STORAGE_KEYS.bgMode, 'balanced'),
+      ]);
+      if (!alive) return;
+
+      if (savedCityId) {
+        const found = CITY_PRESETS.find((c) => c.id === savedCityId);
+        if (found) {
+          setCity(found);
+          setUser((u) => ({ ...u, coord: found.center }));
+          setDemoFriends(createDemoFriends(found.center));
+          exploreLoopRef.current = buildExploreLoop(found.center);
+          flyTo(found.center, found.zoom);
+        }
+      }
+      if (savedStyle && MAP_STYLES.includes(savedStyle)) setMapStyle(savedStyle);
+      if (savedPrivacy) setPrivacy(savedPrivacy);
+      if (savedFog && Object.keys(savedFog).length > 0) setFogCells(savedFog);
+      if (savedBgMode) setBgMode(savedBgMode);
+      if (savedBgEnabled) setBgEnabled(savedBgEnabled);
+
+      let nextSync: SyncConfig = savedSync
+        ? {
+            ...DEFAULT_SYNC_CONFIG,
+            ...savedSync,
+            transport:
+              savedSync.transport ?? (savedSync.enabled ? 'supabase' : 'off'),
+          }
+        : DEFAULT_SYNC_CONFIG;
+
+      // Auto-join via ?invite=... link!
+      const invite =
+        typeof window !== 'undefined' && window.location.search.includes('invite=')
+          ? decodeInviteCode(window.location.href)
+          : null;
+
+      const existingTabProfile = loadTabProfile();
+
+      if (invite) {
+        nextSync = {
+          ...nextSync,
+          enabled: true,
+          transport: invite.transport,
+          roomCode: invite.roomCode,
+          supabaseUrl: invite.supabaseUrl ?? nextSync.supabaseUrl,
+          supabaseAnonKey: invite.supabaseAnonKey ?? nextSync.supabaseAnonKey,
+          showDemoFriends: false,
+        };
+        // Clean invite param from URL bar nicely
+        try {
+          const cleanUrl = `${window.location.origin}${window.location.pathname}`;
+          window.history.replaceState({}, '', cleanUrl);
+        } catch {
+          // Ignore history error
+        }
+        // Keep the joined local-room tab cleanly isolated in sessionStorage so it never clashes with Tab 1
+        if (invite.transport === 'local-room') {
+          const partnerProfile: UserProfile = existingTabProfile ?? {
+            id: getOrCreateUserId('local-room'),
+            name: '宝贝',
+            emoji: '🥰',
+            avatarUrl: null,
+            colorFrom: '#ec4899',
+            colorTo: '#f59e0b',
+          };
+          saveTabProfile(partnerProfile);
+          setUser((u) => ({
+            ...u,
+            id: getOrCreateUserId('local-room'),
+            name: partnerProfile.name,
+            emoji: partnerProfile.emoji,
+            avatarUrl: partnerProfile.avatarUrl ?? null,
+            colorFrom: partnerProfile.colorFrom,
+            colorTo: partnerProfile.colorTo,
+            coord: {
+              lat: u.coord.lat + 0.0018,
+              lng: u.coord.lng + 0.0022,
+            },
+          }));
+        }
+        showToast(`已通过邀请链接加入房间「${invite.roomCode}」💕`);
+      } else {
+        const chosenProfile =
+          nextSync.transport === 'local-room' && existingTabProfile
+            ? existingTabProfile
+            : savedProfile;
+        if (chosenProfile) {
+          setUser((u) => ({
+            ...u,
+            name: chosenProfile.name || u.name,
+            emoji: chosenProfile.emoji || u.emoji,
+            avatarUrl: chosenProfile.avatarUrl ?? null,
+            colorFrom: chosenProfile.colorFrom || u.colorFrom,
+            colorTo: chosenProfile.colorTo || u.colorTo,
+          }));
+        }
+      }
+
+      setSyncConfig(nextSync);
+
+      const bat = await readBatteryInfo();
+      const status = await getBackgroundKeepAliveStatus(savedBgMode || 'balanced');
+      if (alive) {
+        setUser((u) => ({ ...u, battery: bat.level, isCharging: bat.isCharging }));
+        setBgStatus(status);
+      }
+    })();
+
+    return () => {
+      alive = false;
+    };
+  }, [flyTo, showToast]);
+
+  // Persist settings
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.mapStyle, mapStyle);
+  }, [mapStyle]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.privacy, privacy);
+  }, [privacy]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.syncConfig, syncConfig);
+  }, [syncConfig]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.bgEnabled, bgEnabled);
+  }, [bgEnabled]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.bgMode, bgMode);
+  }, [bgMode]);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      saveJson(STORAGE_KEYS.fogCells, fogCells);
+    }, 600);
+    return () => window.clearTimeout(t);
+  }, [fogCells]);
+
+  // Ensure user.id matches transport (per-tab ID for local-room, stable device ID for Supabase)
+  useEffect(() => {
+    const id = getOrCreateUserId(syncConfig.transport);
+    setUser((u) => (u.id === id ? u : { ...u, id }));
+  }, [syncConfig.transport]);
+
+  // Connect bidirectional RealtimeSyncClient
+  useEffect(() => {
+    if (!syncConfig.enabled || syncConfig.transport === 'off' || !syncConfig.roomCode.trim()) {
+      syncClientRef.current?.disconnect();
+      syncClientRef.current = null;
+      setRealFriends([]);
+      return;
+    }
+
+    const myId = getOrCreateUserId(syncConfig.transport);
+    const client = new RealtimeSyncClient(syncConfig, myId, {
+      onPeersChange: (peers) => {
+        setRealFriends(peers);
+      },
+      onIncomingReaction: (reaction: IncomingReaction) => {
+        if (reaction.kind === 'poke') {
+          playPing();
+          triggerHaptic('medium');
+          const id = pingIdRef.current++;
+          setPingWaves((prev) => [
+            ...prev,
+            {
+              id,
+              coord: latestUserRef.current.coord,
+              color: '#ec4899',
+              createdAtMs: Date.now(),
+            },
+          ]);
+          window.setTimeout(() => {
+            setPingWaves((prev) => prev.filter((w) => w.id !== id));
+          }, 1700);
+          showToast(`${reaction.fromName} 戳了你一下 📡`);
+          return;
+        }
+
+        if (reaction.kind === 'bump') {
+          const peer = latestRealFriendsRef.current.find((p) => p.id === reaction.fromUserId);
+          if (peer) {
+            setBumpEvent({
+              friend: peer,
+              distanceMeters: distanceMeters(latestUserRef.current.coord, peer.coord),
+              timestampMs: reaction.timestampMs,
+            });
+          }
+          playBump();
+          triggerHaptic('success');
+          spawnEmojiBurst('🎉', { x: window.innerWidth / 2, y: window.innerHeight * 0.42 }, 16);
+          return;
+        }
+
+        // Incoming emoji bomb!
+        playPop(reaction.combo);
+        triggerHaptic(reaction.combo >= 6 ? 'heavy' : 'light');
+        if (reaction.combo >= 8) {
+          setShaking(true);
+          window.setTimeout(() => setShaking(false), 260);
+        }
+        spawnEmojiBurst(
+          reaction.emoji,
+          { x: window.innerWidth / 2, y: window.innerHeight * 0.52 },
+          reaction.combo >= 8 ? 8 : 5,
+        );
+        setComboState({
+          count: reaction.combo,
+          emoji: reaction.emoji,
+          visible: true,
+        });
+        if (comboTimerRef.current !== null) {
+          window.clearTimeout(comboTimerRef.current);
+        }
+        comboTimerRef.current = window.setTimeout(() => {
+          setComboState((c) => ({ ...c, visible: false, count: 0 }));
+        }, 1600);
+        showToast(`${reaction.fromName} 给你发来 ${reaction.emoji} x${reaction.combo}`);
+      },
+      onRequestSelfBroadcast: () => {
+        publishSelfNow(true);
+      },
+      onStatusChange: (connected, detail) => {
+        if (connected && detail) {
+          showToast(detail);
+        }
+      },
+    });
+
+    syncClientRef.current = client;
+    client.connect();
+
+    // Immediately broadcast our snapshot once connected
+    const initTimer = window.setTimeout(() => publishSelfNow(true), 250);
+    // Periodic heartbeat so partner always sees fresh online status
+    const heartbeat = window.setInterval(() => publishSelfNow(true), 12_000);
+
+    return () => {
+      window.clearTimeout(initTimer);
+      window.clearInterval(heartbeat);
+      client.disconnect();
+      if (syncClientRef.current === client) {
+        syncClientRef.current = null;
+      }
+    };
+  }, [
+    syncConfig.enabled,
+    syncConfig.transport,
+    syncConfig.roomCode,
+    syncConfig.supabaseUrl,
+    syncConfig.supabaseAnonKey,
+    publishSelfNow,
+    showToast,
+    spawnEmojiBurst,
+  ]);
+
+  // Fast broadcast when profile, privacy, or bubble changes
+  useEffect(() => {
+    publishSelfNow(true);
+  }, [
+    user.name,
+    user.emoji,
+    user.avatarUrl,
+    user.colorFrom,
+    user.colorTo,
+    user.statusBubble,
+    user.statusBubbleExpiresAt,
+    privacy,
+    publishSelfNow,
+  ]);
+
+  // Throttled + trailing location broadcast so arrival (speedKmh=0) & every move always sync cleanly
+  const lastLocBroadcastMsRef = useRef(0);
+  useEffect(() => {
+    if (!syncConfig.enabled || syncConfig.transport === 'off' || !syncConfig.roomCode.trim()) {
+      return;
+    }
+    const now = Date.now();
+    const isStopped = user.speedKmh < 0.5;
+    if (isStopped || now - lastLocBroadcastMsRef.current >= 250) {
+      lastLocBroadcastMsRef.current = now;
+      publishSelfNow(isStopped);
+    }
+    const trailing = window.setTimeout(() => {
+      lastLocBroadcastMsRef.current = Date.now();
+      publishSelfNow(true);
+    }, 300);
+    return () => window.clearTimeout(trailing);
+  }, [
+    user.id,
+    user.coord.lat,
+    user.coord.lng,
+    user.speedKmh,
+    user.battery,
+    user.isCharging,
+    syncConfig.enabled,
+    syncConfig.transport,
+    syncConfig.roomCode,
+    publishSelfNow,
+  ]);
+
+  // Instant bidirectional refresh on tab switch / window focus
+  useEffect(() => {
+    if (!syncConfig.enabled || syncConfig.transport === 'off' || !syncConfig.roomCode.trim()) {
+      return;
+    }
+    const handleFocus = () => {
+      if (document.visibilityState === 'hidden') return;
+      publishSelfNow(true);
+      syncClientRef.current?.requestPeersRefresh();
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleFocus);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleFocus);
+    };
+  }, [syncConfig.enabled, syncConfig.transport, syncConfig.roomCode, publishSelfNow]);
+
+  // Manage Android Background Keep-Alive Foreground Service / Web Wake Lock
+  useEffect(() => {
+    let cancelled = false;
+    if (bgEnabled) {
+      startBackgroundKeepAlive(
+        bgMode,
+        latestUserRef.current,
+        latestPrivacyRef.current,
+        latestSyncConfigRef.current,
+      ).then((st) => {
+        if (!cancelled) setBgStatus(st);
+      });
+    } else {
+      stopBackgroundKeepAlive(bgMode).then((st) => {
+        if (!cancelled) setBgStatus(st);
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [bgEnabled, bgMode]);
+
+  // Keep native background service config aligned with privacy/room changes
+  useEffect(() => {
+    if (!bgEnabled) return;
+    updateBackgroundKeepAlive(bgMode, user, privacy, syncConfig);
+  }, [
+    bgEnabled,
+    bgMode,
+    user.id,
+    user.name,
+    user.emoji,
+    user.colorFrom,
+    user.colorTo,
+    privacy,
+    syncConfig,
+  ]);
+
+  // Listen to native Android background location callbacks
+  useEffect(() => {
+    let cleanup: () => void = () => {};
+    listenNativeBackgroundLocation((loc) => {
+      const coord = { lat: loc.lat, lng: loc.lng };
+      setUser((u) => ({
+        ...u,
+        coord,
+        speedKmh: loc.speedKmh,
+        accuracyMeters: loc.accuracyMeters,
+        isRealGps: true,
+        gpsStatus: 'real',
+        lastUpdatedMs: loc.timestampMs,
+      }));
+      setFogCells((prev) => addVisitedPoint(prev, coord, loc.timestampMs).cells);
+      publishSelfNow(false);
+    }).then((fn) => {
+      cleanup = fn;
+    });
+    return () => cleanup();
+  }, [publishSelfNow]);
+
+  // Real GPS watcher when enabled
+  useEffect(() => {
+    if (!useRealGps) {
+      setUser((u) => ({ ...u, isRealGps: false, gpsStatus: 'sim' }));
+      return;
+    }
+
+    setUser((u) => ({ ...u, gpsStatus: 'locating' }));
+    let recentered = false;
+
+    requestCurrentPosition().then((reading) => {
+      if (reading) {
+        recentered = true;
+        setUser((u) => ({
+          ...u,
+          coord: reading.coord,
+          speedKmh: reading.speedKmh,
+          heading: reading.heading,
+          accuracyMeters: reading.accuracyMeters,
+          isRealGps: true,
+          gpsStatus: 'real',
+          lastUpdatedMs: reading.timestampMs,
+        }));
+        setFogCells((prev) => addVisitedPoint(prev, reading.coord).cells);
+        setDemoFriends(createDemoFriends(reading.coord));
+        exploreLoopRef.current = buildExploreLoop(reading.coord);
+        flyTo(reading.coord, 15.2);
+        publishSelfNow(true);
+        showToast('已切换到真实 GPS 定位（已自动纠偏国内坐标）');
+      } else {
+        setUser((u) => ({ ...u, isRealGps: false, gpsStatus: 'denied' }));
+        setUseRealGps(false);
+        showToast('未获取到定位权限，已保持演示模式');
+      }
+    });
+
+    const stopWatch = startPositionWatch(
+      (reading) => {
+        setUser((u) => ({
+          ...u,
+          coord: reading.coord,
+          speedKmh: reading.speedKmh,
+          heading: reading.heading,
+          accuracyMeters: reading.accuracyMeters,
+          isRealGps: true,
+          gpsStatus: 'real',
+          lastUpdatedMs: reading.timestampMs,
+        }));
+        setFogCells((prev) => addVisitedPoint(prev, reading.coord).cells);
+        publishSelfNow(false);
+        if (!recentered) {
+          recentered = true;
+          flyTo(reading.coord, 15.2);
+        }
+      },
+      () => {
+        setUser((u) => ({ ...u, isRealGps: false, gpsStatus: 'denied' }));
+      },
+    );
+
+    return stopWatch;
+  }, [useRealGps, flyTo, publishSelfNow, showToast]);
+
+  // Main smooth simulation loop (demo friends + simulated walk / auto-explore)
+  useEffect(() => {
+    const dtMs = 200;
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setNowMs(now);
+      setDemoFriends((prev) => tickDemoFriends(prev, dtMs / 1000, now));
+
+      const target = autoExplore
+        ? exploreLoopRef.current[exploreIndexRef.current % exploreLoopRef.current.length]
+        : walkTargetRef.current;
+      if (target) {
+        const curUser = latestUserRef.current;
+        const dist = distanceMeters(curUser.coord, target);
+        const stepMeters = autoExplore ? 18 : 14;
+
+        if (dist <= stepMeters) {
+          if (autoExplore) {
+            exploreIndexRef.current =
+              (exploreIndexRef.current + 1) % exploreLoopRef.current.length;
+          } else {
+            walkTargetRef.current = null;
+          }
+          const nextCoord = target;
+          const nextSpeed = autoExplore ? 14 : 0;
+          setFogCells((prevFog) => addVisitedPoint(prevFog, nextCoord, now).cells);
+          setUser((prevUser) => ({
+            ...prevUser,
+            coord: nextCoord,
+            speedKmh: nextSpeed,
+            lastUpdatedMs: now,
+          }));
+        } else {
+          const ratio = stepMeters / dist;
+          const nextCoord: LatLng = {
+            lat: curUser.coord.lat + (target.lat - curUser.coord.lat) * ratio,
+            lng: curUser.coord.lng + (target.lng - curUser.coord.lng) * ratio,
+          };
+          const nextHeading = bearingDegrees(curUser.coord, target);
+          setFogCells((prevFog) => addVisitedPoint(prevFog, nextCoord, now).cells);
+          setUser((prevUser) => ({
+            ...prevUser,
+            coord: nextCoord,
+            heading: nextHeading,
+            speedKmh: autoExplore ? 18 : 12.5,
+            lastUpdatedMs: now,
+          }));
+        }
+      }
+    }, dtMs);
+
+    return () => window.clearInterval(timer);
+  }, [autoExplore]);
+
+  // Automatic Bump detection
+  useEffect(() => {
+    if (!isSimWalk && !autoExplore && !useRealGps) return;
+    const now = Date.now();
+    for (const f of friends) {
+      const dist = distanceMeters(user.coord, f.coord);
+      const last = lastBumpAtRef.current[f.id] ?? 0;
+      if (dist <= 75 && now - last > 30_000) {
+        lastBumpAtRef.current[f.id] = now;
+        setBumpEvent({ friend: f, distanceMeters: dist, timestampMs: now });
+        playBump();
+        triggerHaptic('success');
+        if (f.isRealFriend && syncClientRef.current) {
+          syncClientRef.current.sendReaction(f.id, {
+            fromUserId: user.id,
+            fromName: user.name,
+            emoji: '🎉',
+            combo: 1,
+            kind: 'bump',
+            timestampMs: now,
+          });
+        }
+        break;
+      }
+    }
+  }, [user.coord, user.id, user.name, friends, isSimWalk, autoExplore, useRealGps]);
+
+  const selectedFriend = useMemo(
+    () => (selectedFriendId ? friends.find((f) => f.id === selectedFriendId) ?? null : null),
+    [friends, selectedFriendId],
+  );
+
+  const fogStats = useMemo(() => computeFogStats(fogCells, city), [fogCells, city]);
+
+  const handleSelectFriend = useCallback(
+    (friendId: string | null) => {
+      setSelectedFriendId(friendId);
+      if (!friendId) return;
+      setShowBubbleComposer(false);
+      const target = friends.find((f) => f.id === friendId);
+      if (target) {
+        flyTo(target.coord, Math.max(14.8, city.zoom));
+        setDemoFriends((prev) =>
+          prev.map((f) => (f.id === friendId ? { ...f, unreadCount: 0 } : f)),
+        );
+      }
+    },
+    [friends, flyTo, city.zoom],
+  );
+
+  const handleSendEmoji = useCallback(
+    (emoji: string, sourceEvent?: { clientX: number; clientY: number }) => {
+      setComboState((prev) => {
+        const nextCount = prev.visible && prev.emoji === emoji ? prev.count + 1 : 1;
+        playPop(nextCount);
+        triggerHaptic(nextCount >= 10 ? 'heavy' : 'light');
+
+        if (nextCount >= 8 && nextCount % 4 === 0) {
+          setShaking(true);
+          window.setTimeout(() => setShaking(false), 260);
+        }
+
+        const origin = sourceEvent
+          ? { x: sourceEvent.clientX, y: sourceEvent.clientY - 20 }
+          : selectedFriendId && getFriendScreenPosRef.current?.(selectedFriendId)
+            ? getFriendScreenPosRef.current(selectedFriendId)!
+            : { x: window.innerWidth / 2, y: window.innerHeight * 0.55 };
+
+        spawnEmojiBurst(emoji, origin, nextCount >= 10 ? 7 : 4);
+
+        if (selectedFriendId) {
+          const target = friends.find((f) => f.id === selectedFriendId);
+          const fOrigin = getFriendScreenPosRef.current?.(selectedFriendId);
+          if (fOrigin) spawnEmojiBurst(emoji, fOrigin, 2);
+
+          if (target?.isRealFriend && syncClientRef.current) {
+            syncClientRef.current.sendReaction(target.id, {
+              fromUserId: user.id,
+              fromName: user.name,
+              emoji,
+              combo: nextCount,
+              kind: 'emoji',
+              timestampMs: Date.now(),
+            });
+          } else if (nextCount === 6 && target && !target.isRealFriend) {
+            const reply = pickFriendReply();
+            window.setTimeout(() => {
+              setDemoFriends((list) =>
+                list.map((f) =>
+                  f.id === selectedFriendId
+                    ? { ...f, statusBubble: reply, statusBubbleExpiresAt: Date.now() + 20_000 }
+                    : f,
+                ),
+              );
+              showToast(`好友回复：“${reply}”`);
+            }, 600);
+          }
+        }
+
+        if (comboTimerRef.current !== null) {
+          window.clearTimeout(comboTimerRef.current);
+        }
+        comboTimerRef.current = window.setTimeout(() => {
+          setComboState((c) => ({ ...c, visible: false, count: 0 }));
+        }, 1450);
+
+        return { count: nextCount, emoji, visible: true };
+      });
+    },
+    [selectedFriendId, friends, user.id, user.name, spawnEmojiBurst, showToast],
+  );
+
+  const handlePoke = useCallback(
+    (friend: Friend) => {
+      playPing();
+      triggerHaptic('medium');
+      const id = pingIdRef.current++;
+      setPingWaves((prev) => [
+        ...prev,
+        { id, coord: friend.coord, color: friend.colorFrom, createdAtMs: Date.now() },
+      ]);
+      window.setTimeout(() => {
+        setPingWaves((prev) => prev.filter((w) => w.id !== id));
+      }, 1700);
+      if (friend.isRealFriend && syncClientRef.current) {
+        syncClientRef.current.sendReaction(friend.id, {
+          fromUserId: user.id,
+          fromName: user.name,
+          emoji: '📡',
+          combo: 1,
+          kind: 'poke',
+          timestampMs: Date.now(),
+        });
+      }
+      showToast(`已向 ${friend.name} 发送雷达戳一戳 📡`);
+    },
+    [user.id, user.name, showToast],
+  );
+
+  const handleBumpTest = useCallback(
+    (friend: Friend) => {
+      const dist = distanceMeters(user.coord, friend.coord);
+      setBumpEvent({
+        friend,
+        distanceMeters: Math.min(dist, 28),
+        timestampMs: Date.now(),
+      });
+      playBump();
+      triggerHaptic('success');
+      spawnEmojiBurst('🎉', { x: window.innerWidth / 2, y: window.innerHeight * 0.45 }, 14);
+      spawnEmojiBurst('✨', { x: window.innerWidth / 2, y: window.innerHeight * 0.45 }, 10);
+      if (friend.isRealFriend && syncClientRef.current) {
+        syncClientRef.current.sendReaction(friend.id, {
+          fromUserId: user.id,
+          fromName: user.name,
+          emoji: '🎉',
+          combo: 1,
+          kind: 'bump',
+          timestampMs: Date.now(),
+        });
+      }
+    },
+    [user.coord, user.id, user.name, spawnEmojiBurst],
+  );
+
+  const handleCyclePrivacyForFriend = useCallback(
+    (friendId: string) => {
+      playFreeze();
+      setPrivacy((prev) => {
+        const cur = getEffectivePrivacyMode(prev, friendId);
+        const order: PrivacyMode[] = ['precise', 'blurred', 'frozen'];
+        const next = order[(order.indexOf(cur) + 1) % order.length];
+        return {
+          ...prev,
+          frozenCoord: next === 'frozen' && !prev.frozenCoord ? user.coord : prev.frozenCoord,
+          perFriendOverrides: {
+            ...prev.perFriendOverrides,
+            [friendId]: next,
+          },
+        };
+      });
+    },
+    [user.coord],
+  );
+
+  const handleSelectCity = useCallback(
+    (nextCity: CityPreset) => {
+      setCity(nextCity);
+      saveJson(STORAGE_KEYS.cityId, nextCity.id);
+      setUseRealGps(false);
+      setAutoExplore(false);
+      walkTargetRef.current = null;
+      setUser((u) => ({ ...u, coord: nextCity.center, speedKmh: 0, gpsStatus: 'sim' }));
+      setDemoFriends(createDemoFriends(nextCity.center));
+      setFogCells(seedStarterFog(nextCity.center));
+      exploreLoopRef.current = buildExploreLoop(nextCity.center);
+      exploreIndexRef.current = 0;
+      setSelectedFriendId(null);
+      flyTo(nextCity.center, nextCity.zoom);
+      window.setTimeout(() => publishSelfNow(true), 120);
+      showToast(`已切换到 ${nextCity.name}`);
+    },
+    [flyTo, publishSelfNow, showToast],
+  );
+
+  const handleSaveProfile = useCallback(
+    (next: UserProfile) => {
+      setUser((u) => ({
+        ...u,
+        name: next.name,
+        emoji: next.emoji,
+        avatarUrl: next.avatarUrl,
+        colorFrom: next.colorFrom,
+        colorTo: next.colorTo,
+      }));
+      if (latestSyncConfigRef.current.transport === 'local-room') {
+        saveTabProfile(next);
+      } else {
+        saveJson(STORAGE_KEYS.profile, next);
+      }
+      showToast('头像与昵称已更新并同步 ✨');
+    },
+    [showToast],
+  );
+
+  const handlePublishBubble = useCallback(
+    (text: string, durationMinutes: number) => {
+      const expiresAt = Date.now() + durationMinutes * 60_000;
+      setUser((u) => ({
+        ...u,
+        statusBubble: text,
+        statusBubbleExpiresAt: expiresAt,
+      }));
+      playPop(4);
+      showToast(`已发送气泡：“${text}”`);
+    },
+    [showToast],
+  );
+
+  const handleClearBubble = useCallback(() => {
+    setUser((u) => ({ ...u, statusBubble: '', statusBubbleExpiresAt: 0 }));
+    showToast('已清除状态气泡');
+  }, [showToast]);
+
+  const handleCycleMapStyle = useCallback(() => {
+    setMapStyle((prev) => {
+      const next = MAP_STYLES[(MAP_STYLES.indexOf(prev) + 1) % MAP_STYLES.length];
+      const names: Record<MapStyleId, string> = {
+        'amap-vivid': '高德活力地图',
+        'amap-dark': '高德暗夜霓虹',
+        'amap-satellite': '高德卫星航拍',
+        'osm-global': '全球底图 (Carto)',
+      };
+      showToast(`已切换：${names[next]}`);
+      return next;
+    });
+  }, [showToast]);
+
+  const handleToggleSound = useCallback(() => {
+    setSoundMutedState((prev) => {
+      const next = !prev;
+      setSoundMuted(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleFog = useCallback(() => {
+    setFogEnabled((prev) => {
+      const next = !prev;
+      playFreeze();
+      showToast(next ? '已开启足迹迷雾 · 移动即可点亮城市' : '已关闭足迹迷雾');
+      return next;
+    });
+  }, [showToast]);
+
+  const handleMapClickCoord = useCallback(
+    (wgsCoord: LatLng) => {
+      walkTargetRef.current = wgsCoord;
+      setAutoExplore(false);
+      playPop(2);
+      showToast('正在漫步前往目标位置…');
+    },
+    [showToast],
+  );
+
+  const globalEffectiveMode = getEffectivePrivacyMode(privacy, undefined, nowMs);
+
+  const currentProfile: UserProfile = {
+    id: user.id,
+    name: user.name,
+    emoji: user.emoji,
+    avatarUrl: user.avatarUrl,
+    colorFrom: user.colorFrom,
+    colorTo: user.colorTo,
+  };
+
+  return (
+    <div className={`relative h-full w-full overflow-hidden bg-slate-950 ${shaking ? 'zen-shake' : ''}`}>
+      <ZenMap
+        mapStyle={mapStyle}
+        user={user}
+        friends={friends}
+        selectedFriendId={selectedFriendId}
+        privacy={privacy}
+        fogEnabled={fogEnabled}
+        fogCells={fogCells}
+        pingWaves={pingWaves}
+        isSimWalk={isSimWalk}
+        pitch3d={pitch3d}
+        cameraCommand={cameraCommand}
+        onSelectFriend={handleSelectFriend}
+        onMapClickCoord={handleMapClickCoord}
+        getFriendScreenPosRef={getFriendScreenPosRef}
+      />
+
+      <TopHud
+        city={city}
+        user={user}
+        privacyMode={globalEffectiveMode}
+        fogEnabled={fogEnabled}
+        fogStats={fogStats}
+        mapStyle={mapStyle}
+        soundMuted={soundMuted}
+        isSimWalk={isSimWalk || autoExplore}
+        pitch3d={pitch3d}
+        syncConfig={syncConfig}
+        realFriendCount={realFriends.length}
+        bgActive={bgEnabled}
+        onOpenProfile={() => setShowProfileModal(true)}
+        onOpenPrivacy={() => {
+          playFreeze();
+          setShowPrivacyModal(true);
+        }}
+        onToggleFog={handleToggleFog}
+        onCycleMapStyle={handleCycleMapStyle}
+        onTogglePitch3d={() => {
+          setPitch3d((prev) => {
+            const next = !prev;
+            showToast(next ? '已切换为 3D 倾斜视角' : '已切换为 2D 垂直俯视（精准对齐）');
+            return next;
+          });
+        }}
+        onToggleSound={handleToggleSound}
+        onOpenSettings={() => setShowSettingsModal(true)}
+      />
+
+      <FogStatsSheet
+        visible={fogEnabled}
+        stats={fogStats}
+        autoExplore={autoExplore}
+        onToggleAutoExplore={() => {
+          setAutoExplore((prev) => {
+            const next = !prev;
+            if (next) {
+              setIsSimWalk(true);
+              showToast('已开始自动绕圈探索迷雾 🧭');
+            }
+            return next;
+          });
+        }}
+        onResetFog={() => {
+          setFogCells(seedStarterFog(user.coord));
+          showToast('足迹迷雾已重置到当前位置附近');
+        }}
+        onClose={() => setFogEnabled(false)}
+      />
+
+      {selectedFriend && (
+        <FriendSheet
+          friend={selectedFriend}
+          distanceMeters={distanceMeters(user.coord, selectedFriend.coord)}
+          effectivePrivacyForFriend={getEffectivePrivacyMode(privacy, selectedFriend.id, nowMs)}
+          hasCustomOverride={Boolean(privacy.perFriendOverrides[selectedFriend.id])}
+          nowMs={nowMs}
+          onClose={() => setSelectedFriendId(null)}
+          onSendEmoji={handleSendEmoji}
+          onPoke={handlePoke}
+          onBumpTest={handleBumpTest}
+          onCyclePrivacyForFriend={handleCyclePrivacyForFriend}
+        />
+      )}
+
+      <BubbleComposer
+        open={showBubbleComposer}
+        currentBubble={user.statusBubble}
+        onClose={() => setShowBubbleComposer(false)}
+        onPublish={handlePublishBubble}
+        onClear={handleClearBubble}
+      />
+
+      <BottomDock
+        friends={friends}
+        selectedFriendId={selectedFriendId}
+        isSimWalk={isSimWalk}
+        bubbleOpen={showBubbleComposer}
+        onSelectFriend={handleSelectFriend}
+        onCenterMe={() => flyTo(user.coord, 15.2)}
+        onToggleBubble={() => {
+          setSelectedFriendId(null);
+          setShowBubbleComposer((prev) => !prev);
+        }}
+        onToggleSimWalk={() => {
+          setIsSimWalk((prev) => {
+            const next = !prev;
+            if (!next) {
+              walkTargetRef.current = null;
+              setAutoExplore(false);
+              setUser((u) => ({ ...u, speedKmh: 0, lastUpdatedMs: Date.now() }));
+            } else {
+              showToast('模拟漫步已开启：点击地图即可走过去');
+            }
+            return next;
+          });
+        }}
+        onTriggerDemoBump={() => {
+          const target = selectedFriend ?? friends[0];
+          if (target) handleBumpTest(target);
+        }}
+      />
+
+      <EmojiBombCanvas
+        spawnQueueRef={spawnQueueRef}
+        comboCount={comboState.count}
+        comboEmoji={comboState.emoji}
+        comboVisible={comboState.visible}
+      />
+
+      <ProfileModal
+        open={showProfileModal}
+        profile={currentProfile}
+        onClose={() => setShowProfileModal(false)}
+        onSave={handleSaveProfile}
+      />
+
+      <PrivacyModal
+        open={showPrivacyModal}
+        settings={privacy}
+        userCoord={user.coord}
+        friends={friends}
+        onClose={() => setShowPrivacyModal(false)}
+        onChange={(next) => {
+          playFreeze();
+          setPrivacy(next);
+        }}
+      />
+
+      <SettingsModal
+        open={showSettingsModal}
+        city={city}
+        user={user}
+        useRealGps={useRealGps}
+        gpsStatus={user.gpsStatus}
+        syncConfig={syncConfig}
+        bgStatus={bgStatus}
+        bgEnabled={bgEnabled}
+        bgMode={bgMode}
+        onClose={() => setShowSettingsModal(false)}
+        onSelectCity={handleSelectCity}
+        onToggleRealGps={setUseRealGps}
+        onUpdateSyncConfig={setSyncConfig}
+        onToggleBgKeepAlive={setBgEnabled}
+        onChangeBgMode={setBgMode}
+        onOpenProfile={() => setShowProfileModal(true)}
+        onToast={showToast}
+      />
+
+      <BumpModal
+        bump={bumpEvent}
+        me={user}
+        onClose={() => setBumpEvent(null)}
+        onSendCelebrate={(friendId) => {
+          setSelectedFriendId(friendId);
+          spawnEmojiBurst('🎉', { x: window.innerWidth / 2, y: window.innerHeight * 0.5 }, 18);
+          spawnEmojiBurst('🔥', { x: window.innerWidth / 2, y: window.innerHeight * 0.5 }, 10);
+          playPop(12);
+        }}
+      />
+
+      {toast && (
+        <div className="pointer-events-none fixed left-1/2 top-16 z-50 -translate-x-1/2">
+          <div className="zen-pop-in glass-pill whitespace-nowrap rounded-full px-4 py-1.5 text-xs font-bold text-white shadow-xl">
+            {toast}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;

@@ -1,0 +1,249 @@
+import { describe, expect, it } from 'vitest';
+import {
+  distanceMeters,
+  formatDistance,
+  formatSpeedLabel,
+  gcj02ToWgs84,
+  isInChina,
+  wgs84ToGcj02,
+} from '../coordTransform';
+import { DEFAULT_PRIVACY_SETTINGS, resolveVisibleLocation } from '../privacy';
+import { buildInviteUrl, decodeInviteCode, encodeInviteCode } from '../invite';
+import { buildIosShortcutGuide } from '../iosShortcut';
+import { addVisitedPoint, computeFogStats, coordToCellKey } from '../../services/fogOfWar';
+import { CITY_PRESETS } from '../../services/simulation';
+import { buildPublishableLocation } from '../../services/syncService';
+import type { UserState } from '../../types';
+
+describe('coordTransform', () => {
+  it('detects China vs outside China correctly', () => {
+    expect(isInChina(31.2304, 121.4737)).toBe(true); // Shanghai
+    expect(isInChina(35.6762, 139.6503)).toBe(false); // Tokyo
+    expect(isInChina(40.7128, -74.006)).toBe(false); // New York
+  });
+
+  it('round-trips WGS-84 <-> GCJ-02 within 5 meters in China', () => {
+    const shanghai = { lat: 31.2304, lng: 121.4737 };
+    const gcj = wgs84ToGcj02(shanghai.lat, shanghai.lng);
+    expect(distanceMeters(shanghai, gcj)).toBeGreaterThan(200);
+    const back = gcj02ToWgs84(gcj.lat, gcj.lng);
+    expect(distanceMeters(shanghai, back)).toBeLessThan(5);
+  });
+
+  it('computes accurate great-circle distance and formats nicely', () => {
+    const a = { lat: 31.2304, lng: 121.4737 };
+    const b = { lat: 31.2394, lng: 121.4737 }; // ~1km north
+    const d = distanceMeters(a, b);
+    expect(d).toBeGreaterThan(990);
+    expect(d).toBeLessThan(1010);
+    expect(formatDistance(420)).toBe('420m');
+    expect(formatDistance(2450)).toBe('2.5km');
+    expect(formatSpeedLabel(0.4).label).toBe('静止');
+    expect(formatSpeedLabel(4.5).label).toBe('步行');
+    expect(formatSpeedLabel(18).label).toBe('骑行');
+    expect(formatSpeedLabel(45).label).toBe('驾车');
+  });
+});
+
+describe('privacy Ghost Mode', () => {
+  const real = { lat: 31.2304, lng: 121.4737 };
+
+  it('returns exact coordinate in precise mode', () => {
+    const res = resolveVisibleLocation(real, DEFAULT_PRIVACY_SETTINGS);
+    expect(res.mode).toBe('precise');
+    expect(res.coord).toEqual(real);
+    expect(res.blurRadiusMeters).toBe(0);
+    expect(res.isFrozen).toBe(false);
+  });
+
+  it('keeps blurred offset strictly inside blur radius and deterministic per window', () => {
+    const settings = {
+      ...DEFAULT_PRIVACY_SETTINGS,
+      globalMode: 'blurred' as const,
+      blurRadiusMeters: 1000 as const,
+    };
+    const r1 = resolveVisibleLocation(real, settings, 'aze', 1_700_000_000_000);
+    const r2 = resolveVisibleLocation(real, settings, 'aze', 1_700_000_010_000);
+    expect(r1.mode).toBe('blurred');
+    expect(r1.coord).toEqual(r2.coord);
+    const d = distanceMeters(real, r1.coord);
+    expect(d).toBeGreaterThan(100);
+    expect(d).toBeLessThan(600);
+  });
+
+  it('respects frozen coordinate and per-friend overrides', () => {
+    const frozenAt = { lat: 31.24, lng: 121.49 };
+    const settings = {
+      ...DEFAULT_PRIVACY_SETTINGS,
+      globalMode: 'frozen' as const,
+      frozenCoord: frozenAt,
+      perFriendOverrides: {
+        tangtang: 'precise' as const,
+      },
+    };
+    const globalView = resolveVisibleLocation(real, settings, 'aze');
+    expect(globalView.isFrozen).toBe(true);
+    expect(globalView.coord).toEqual(frozenAt);
+
+    const friendView = resolveVisibleLocation(real, settings, 'tangtang');
+    expect(friendView.mode).toBe('precise');
+    expect(friendView.coord).toEqual(real);
+  });
+});
+
+describe('fogOfWar', () => {
+  it('deduplicates nearby points inside the same cell and computes stats', () => {
+    let cells = {};
+    const p1 = { lat: 31.2304, lng: 121.4737 };
+    const p2 = { lat: 31.23042, lng: 121.47371 };
+    const p3 = { lat: 31.232, lng: 121.476 };
+
+    const r1 = addVisitedPoint(cells, p1, 100);
+    expect(r1.added).toBe(true);
+    cells = r1.cells;
+
+    const r2 = addVisitedPoint(cells, p2, 200);
+    expect(coordToCellKey(p1)).toBe(coordToCellKey(p2));
+    expect(r2.added).toBe(false);
+
+    const r3 = addVisitedPoint(cells, p3, 300);
+    expect(r3.added).toBe(true);
+
+    const stats = computeFogStats(r3.cells, CITY_PRESETS[0]);
+    expect(stats.unlockedCells).toBe(2);
+    expect(stats.areaKm2).toBeGreaterThanOrEqual(0);
+    expect(stats.cityName).toBe('上海');
+  });
+});
+
+describe('invite codes', () => {
+  it('round-trips local-room and supabase invite codes and full URLs', () => {
+    const local = encodeInviteCode({ transport: 'local-room', roomCode: 'love520' });
+    expect(decodeInviteCode(local)).toEqual({
+      transport: 'local-room',
+      roomCode: 'love520',
+    });
+
+    const supaUrl = buildInviteUrl({
+      transport: 'supabase',
+      roomCode: 'couple99',
+      supabaseUrl: 'https://demo.supabase.co',
+      supabaseAnonKey: 'anon-key-123',
+    });
+    expect(supaUrl).toContain('?invite=');
+    expect(decodeInviteCode(supaUrl)).toEqual({
+      transport: 'supabase',
+      roomCode: 'couple99',
+      supabaseUrl: 'https://demo.supabase.co',
+      supabaseAnonKey: 'anon-key-123',
+    });
+  });
+
+  it('rejects invalid or incomplete invite payloads', () => {
+    expect(decodeInviteCode('')).toBeNull();
+    expect(decodeInviteCode('hello')).toBeNull();
+    expect(decodeInviteCode('ZENPOP:not-valid-base64!!!')).toBeNull();
+    const incomplete = encodeInviteCode({ transport: 'supabase', roomCode: 'only-room' });
+    expect(decodeInviteCode(incomplete)).toBeNull();
+  });
+});
+
+describe('buildPublishableLocation privacy enforcement', () => {
+  const user: UserState = {
+    id: 'u1',
+    name: '阿明',
+    emoji: '😎',
+    avatarUrl: null,
+    colorFrom: '#6366f1',
+    colorTo: '#ec4899',
+    coord: { lat: 31.2304, lng: 121.4737 },
+    speedKmh: 28,
+    heading: 90,
+    battery: 80,
+    isCharging: false,
+    isRealGps: true,
+    gpsStatus: 'real',
+    accuracyMeters: 10,
+    lastUpdatedMs: 1_700_000_000_000,
+    statusBubble: '想你了 💕',
+    statusBubbleExpiresAt: 1_700_001_000_000,
+  };
+
+  it('strips exact speed and offsets coord in blurred mode before publishing', () => {
+    const snap = buildPublishableLocation(
+      'love520',
+      user,
+      {
+        ...DEFAULT_PRIVACY_SETTINGS,
+        globalMode: 'blurred',
+        blurRadiusMeters: 1000,
+      },
+      1_700_000_000_500,
+    );
+    expect(snap.privacyMode).toBe('blurred');
+    expect(snap.blurRadiusMeters).toBe(1000);
+    expect(snap.speedKmh).toBe(0);
+    expect(snap.coord).not.toEqual(user.coord);
+    expect(distanceMeters(user.coord, snap.coord)).toBeLessThan(600);
+    expect(snap.statusBubble).toBe('想你了 💕');
+  });
+
+  it('locks coord to frozen point and zeroes speed in frozen mode', () => {
+    const frozenCoord = { lat: 31.245, lng: 121.488 };
+    const snap = buildPublishableLocation(
+      'love520',
+      user,
+      {
+        ...DEFAULT_PRIVACY_SETTINGS,
+        globalMode: 'frozen',
+        frozenCoord,
+      },
+      1_700_000_000_500,
+    );
+    expect(snap.privacyMode).toBe('frozen');
+    expect(snap.coord).toEqual(frozenCoord);
+    expect(snap.speedKmh).toBe(0);
+  });
+});
+
+describe('buildIosShortcutGuide', () => {
+  it('marks guide as not ready when supabase credentials are missing', () => {
+    const g = buildIosShortcutGuide(
+      {
+        enabled: false,
+        transport: 'off',
+        showDemoFriends: true,
+        supabaseUrl: '',
+        supabaseAnonKey: '',
+        roomCode: '',
+        displayName: '我',
+      },
+      { id: 'u1', name: '宝贝', emoji: '🥰', colorFrom: '#ec4899', colorTo: '#8b5cf6' },
+    );
+    expect(g.ready).toBe(false);
+    expect(g.headers.Prefer).toBe('resolution=merge-duplicates');
+  });
+
+  it('builds valid endpoint, headers, and JSON template when configured', () => {
+    const g = buildIosShortcutGuide(
+      {
+        enabled: true,
+        transport: 'supabase',
+        showDemoFriends: false,
+        supabaseUrl: 'https://demo.supabase.co/',
+        supabaseAnonKey: 'anon-xyz',
+        roomCode: 'love520',
+        displayName: '宝贝',
+      },
+      { id: 'iphone_1', name: '宝贝', emoji: '🥰', colorFrom: '#ec4899', colorTo: '#8b5cf6' },
+    );
+    expect(g.ready).toBe(true);
+    expect(g.endpointUrl).toBe('https://demo.supabase.co/rest/v1/user_locations?on_conflict=room_code,user_id');
+    expect(g.headers.apikey).toBe('anon-xyz');
+    expect(g.headers.Authorization).toBe('Bearer anon-xyz');
+    const parsed = JSON.parse(g.jsonTemplate);
+    expect(parsed.room_code).toBe('love520');
+    expect(parsed.user_id).toBe('iphone_1');
+    expect(parsed.display_name).toBe('宝贝');
+  });
+});

@@ -1,0 +1,553 @@
+import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
+import type {
+  Friend,
+  IncomingReaction,
+  LatLng,
+  PrivacyMode,
+  PrivacySettings,
+  SyncConfig,
+  UserState,
+} from '../types';
+import { resolveVisibleLocation } from '../utils/privacy';
+
+export interface SyncStatus {
+  mode: 'local-demo' | 'local-room' | 'supabase-ready' | 'supabase-error';
+  message: string;
+}
+
+export interface LocationSnapshot {
+  roomCode: string;
+  userId: string;
+  displayName: string;
+  emoji: string;
+  avatarUrl: string | null;
+  colorFrom: string;
+  colorTo: string;
+  coord: LatLng;
+  speedKmh: number;
+  battery: number;
+  isCharging: boolean;
+  privacyMode: PrivacyMode;
+  blurRadiusMeters: number;
+  placeName: string;
+  placeEmoji: string;
+  statusBubble: string;
+  statusBubbleExpiresAt: number;
+  stayStartMs: number;
+  updatedAtMs: number;
+}
+
+const DEVICE_ID_KEY = 'zenpop:deviceUserId';
+const TAB_ID_KEY = 'zenpop:tabUserId';
+
+function randomId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 8);
+  const ts = Date.now().toString(36).slice(-4);
+  return `${prefix}_${ts}_${rand}`;
+}
+
+/**
+ * Returns a stable device user ID for Supabase mode, or a per-tab ID for local multi-tab testing
+ * so two tabs in the same browser appear as two distinct people.
+ */
+export function getOrCreateUserId(transport: SyncConfig['transport']): string {
+  if (typeof window === 'undefined') return 'me';
+  try {
+    if (transport === 'local-room') {
+      let tabId = sessionStorage.getItem(TAB_ID_KEY);
+      if (!tabId) {
+        tabId = randomId('u');
+        sessionStorage.setItem(TAB_ID_KEY, tabId);
+      }
+      return tabId;
+    }
+    let devId = localStorage.getItem(DEVICE_ID_KEY);
+    if (!devId) {
+      devId = randomId('u');
+      localStorage.setItem(DEVICE_ID_KEY, devId);
+    }
+    return devId;
+  } catch {
+    return randomId('u');
+  }
+}
+
+/**
+ * Build a privacy-filtered location snapshot suitable for publishing to cloud/peers.
+ * Enforces Ghost Mode (`blurred` / `frozen`) BEFORE leaving the device.
+ */
+export function buildPublishableLocation(
+  roomCode: string,
+  user: UserState,
+  privacy: PrivacySettings,
+  nowMs: number = Date.now(),
+): LocationSnapshot {
+  const resolved = resolveVisibleLocation(user.coord, privacy, undefined, nowMs);
+  const hideMotion = resolved.mode === 'blurred' || resolved.mode === 'frozen';
+  const bubbleActive = user.statusBubble && user.statusBubbleExpiresAt > nowMs;
+
+  return {
+    roomCode,
+    userId: user.id,
+    displayName: user.name || '我',
+    emoji: user.emoji || '😎',
+    avatarUrl: user.avatarUrl,
+    colorFrom: user.colorFrom || '#6366f1',
+    colorTo: user.colorTo || '#ec4899',
+    coord: resolved.coord,
+    speedKmh: hideMotion ? 0 : Number(user.speedKmh.toFixed(1)),
+    battery: user.battery,
+    isCharging: user.isCharging,
+    privacyMode: resolved.mode,
+    blurRadiusMeters: resolved.blurRadiusMeters,
+    placeName: resolved.mode === 'frozen' ? '位置已冻结' : resolved.mode === 'blurred' ? '附近区域' : '实时在线',
+    placeEmoji: resolved.mode === 'frozen' ? '🧊' : resolved.mode === 'blurred' ? '🟡' : '📍',
+    statusBubble: bubbleActive ? user.statusBubble : '',
+    statusBubbleExpiresAt: bubbleActive ? user.statusBubbleExpiresAt : 0,
+    stayStartMs: user.lastUpdatedMs || nowMs,
+    updatedAtMs: nowMs,
+  };
+}
+
+function snapshotToFriend(s: LocationSnapshot, prev?: Friend, nowMs: number = Date.now()): Friend {
+  const isOnline = nowMs - s.updatedAtMs < 90_000;
+  const bubbleActive = Boolean(s.statusBubble && (!s.statusBubbleExpiresAt || s.statusBubbleExpiresAt > nowMs));
+  return {
+    id: s.userId,
+    name: s.displayName || '好友',
+    emoji: s.emoji || '🥰',
+    avatarUrl: s.avatarUrl,
+    colorFrom: s.colorFrom || '#ec4899',
+    colorTo: s.colorTo || '#8b5cf6',
+    coord: s.coord,
+    speedKmh: s.speedKmh ?? 0,
+    heading: prev?.heading ?? 0,
+    battery: s.battery ?? 100,
+    isCharging: Boolean(s.isCharging),
+    placeName: s.placeName || (s.privacyMode === 'blurred' ? '附近区域' : s.privacyMode === 'frozen' ? '冻结中' : '实时位置'),
+    placeEmoji: s.placeEmoji || (s.privacyMode === 'blurred' ? '🟡' : s.privacyMode === 'frozen' ? '🧊' : '📍'),
+    stayStartMs: prev?.stayStartMs ?? s.stayStartMs ?? s.updatedAtMs,
+    isMoving: (s.speedKmh ?? 0) >= 1.5,
+    statusBubble: bubbleActive ? s.statusBubble : '',
+    statusBubbleExpiresAt: bubbleActive ? s.statusBubbleExpiresAt : 0,
+    lastUpdatedMs: s.updatedAtMs,
+    waypoints: [],
+    waypointIndex: 0,
+    waypointProgress: 0,
+    baseSpeedKmh: s.speedKmh ?? 0,
+    activityType: (s.speedKmh ?? 0) >= 25 ? 'drive' : (s.speedKmh ?? 0) >= 7 ? 'bike' : (s.speedKmh ?? 0) >= 1.5 ? 'walk' : 'stay',
+    unreadCount: prev?.unreadCount ?? 0,
+    isRealFriend: true,
+    privacyMode: s.privacyMode,
+    blurRadiusMeters: s.blurRadiusMeters,
+    isOnline,
+  };
+}
+
+interface DbLocationRow {
+  room_code: string;
+  user_id: string;
+  display_name: string;
+  emoji: string | null;
+  avatar_url: string | null;
+  color_from: string | null;
+  color_to: string | null;
+  lat: number;
+  lng: number;
+  speed_kmh: number | null;
+  battery: number | null;
+  is_charging: boolean | null;
+  privacy_mode: PrivacyMode | null;
+  blur_radius_m: number | null;
+  place_name: string | null;
+  place_emoji: string | null;
+  status_bubble: string | null;
+  status_bubble_expires_at: string | null;
+  stay_start_at: string | null;
+  updated_at: string;
+}
+
+function rowToSnapshot(row: DbLocationRow): LocationSnapshot {
+  return {
+    roomCode: row.room_code,
+    userId: row.user_id,
+    displayName: row.display_name || '好友',
+    emoji: row.emoji || '🥰',
+    avatarUrl: row.avatar_url ?? null,
+    colorFrom: row.color_from || '#ec4899',
+    colorTo: row.color_to || '#8b5cf6',
+    coord: { lat: Number(row.lat), lng: Number(row.lng) },
+    speedKmh: Number(row.speed_kmh ?? 0),
+    battery: Number(row.battery ?? 100),
+    isCharging: Boolean(row.is_charging),
+    privacyMode: (row.privacy_mode ?? 'precise') as PrivacyMode,
+    blurRadiusMeters: Number(row.blur_radius_m ?? 0),
+    placeName: row.place_name || '实时在线',
+    placeEmoji: row.place_emoji || '📍',
+    statusBubble: row.status_bubble || '',
+    statusBubbleExpiresAt: row.status_bubble_expires_at ? Date.parse(row.status_bubble_expires_at) : 0,
+    stayStartMs: row.stay_start_at ? Date.parse(row.stay_start_at) : Date.parse(row.updated_at),
+    updatedAtMs: Date.parse(row.updated_at) || Date.now(),
+  };
+}
+
+export function getSyncStatus(config: SyncConfig): SyncStatus {
+  const transport = config.transport ?? (config.enabled ? 'supabase' : 'off');
+  if (transport === 'off' || !config.enabled) {
+    return {
+      mode: 'local-demo',
+      message: '本地单机演示（可切换「本机双窗口测试」或「Supabase 免费云端」）',
+    };
+  }
+  if (transport === 'local-room') {
+    if (!config.roomCode.trim()) {
+      return {
+        mode: 'supabase-error',
+        message: '请输入一个房间暗号（例如 love520）',
+      };
+    }
+    return {
+      mode: 'local-room',
+      message: `本机双窗口实时互通中 · 房间「${config.roomCode.trim()}」`,
+    };
+  }
+  if (!config.supabaseUrl.trim() || !config.supabaseAnonKey.trim() || !config.roomCode.trim()) {
+    return {
+      mode: 'supabase-error',
+      message: '请填写完整的 Supabase URL、Anon Key 与房间暗号',
+    };
+  }
+  return {
+    mode: 'supabase-ready',
+    message: `Supabase 云端双向同步已连接 · 房间「${config.roomCode.trim()}」`,
+  };
+}
+
+export interface RealtimeCallbacks {
+  onPeersChange: (peers: Friend[]) => void;
+  onIncomingReaction: (reaction: IncomingReaction) => void;
+  onRequestSelfBroadcast: () => void;
+  onStatusChange?: (connected: boolean, detail?: string) => void;
+}
+
+type LocalRoomMessage =
+  | { type: 'hello'; fromUserId: string }
+  | { type: 'location'; snapshot: LocationSnapshot }
+  | { type: 'reaction'; targetUserId: string; reaction: IncomingReaction }
+  | { type: 'bye'; fromUserId: string };
+
+/**
+ * Bidirectional real-time sync engine supporting:
+ * - `local-room`: instant zero-setup multi-tab sync via BroadcastChannel
+ * - `supabase`: cross-device sync via Supabase Realtime (postgres_changes + broadcast)
+ */
+export class RealtimeSyncClient {
+  private bc: BroadcastChannel | null = null;
+  private supabase: SupabaseClient | null = null;
+  private channel: RealtimeChannel | null = null;
+  private pollTimer: number | null = null;
+  private peers = new Map<string, Friend>();
+  private myUserId: string;
+  private config: SyncConfig;
+  private callbacks: RealtimeCallbacks;
+  private closed = false;
+
+  constructor(config: SyncConfig, myUserId: string, callbacks: RealtimeCallbacks) {
+    this.config = config;
+    this.myUserId = myUserId;
+    this.callbacks = callbacks;
+  }
+
+  connect(): void {
+    this.disconnect();
+    this.closed = false;
+    const room = this.config.roomCode.trim();
+    if (!this.config.enabled || !room || this.config.transport === 'off') {
+      this.callbacks.onStatusChange?.(false);
+      return;
+    }
+
+    if (this.config.transport === 'local-room') {
+      if (typeof BroadcastChannel === 'undefined') {
+        this.callbacks.onStatusChange?.(false, '当前浏览器不支持 BroadcastChannel');
+        return;
+      }
+      this.bc = new BroadcastChannel(`zenpop-room-${room}`);
+      this.bc.onmessage = (ev: MessageEvent<LocalRoomMessage>) => {
+        if (this.closed || !ev.data) return;
+        const msg = ev.data;
+        if (msg.type === 'hello' && msg.fromUserId !== this.myUserId) {
+          this.callbacks.onRequestSelfBroadcast();
+        } else if (msg.type === 'location' && msg.snapshot.userId !== this.myUserId) {
+          this.upsertPeer(msg.snapshot);
+        } else if (msg.type === 'reaction' && msg.reaction.fromUserId !== this.myUserId) {
+          if (!msg.targetUserId || msg.targetUserId === this.myUserId) {
+            this.callbacks.onIncomingReaction(msg.reaction);
+          }
+        } else if (msg.type === 'bye' && msg.fromUserId !== this.myUserId) {
+          this.peers.delete(msg.fromUserId);
+          this.emitPeers();
+        }
+      };
+      this.callbacks.onStatusChange?.(true, '本机双窗口已联通');
+      this.bc.postMessage({ type: 'hello', fromUserId: this.myUserId } satisfies LocalRoomMessage);
+      return;
+    }
+
+    // Supabase Realtime bidirectional sync
+    if (!this.config.supabaseUrl.trim() || !this.config.supabaseAnonKey.trim()) {
+      this.callbacks.onStatusChange?.(false, '请补全 Supabase URL 与 Key');
+      return;
+    }
+
+    try {
+      this.supabase = createClient(this.config.supabaseUrl.trim(), this.config.supabaseAnonKey.trim(), {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+
+      this.fetchRoomSnapshot(room);
+
+      const channel = this.supabase
+        .channel(`zenpop-room-${room}`, { config: { broadcast: { self: false } } })
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'user_locations',
+            filter: `room_code=eq.${room}`,
+          },
+          (payload) => {
+            if (this.closed) return;
+            if (payload.eventType === 'DELETE') {
+              const oldRow = payload.old as Partial<DbLocationRow>;
+              if (oldRow.user_id && oldRow.user_id !== this.myUserId) {
+                this.peers.delete(oldRow.user_id);
+                this.emitPeers();
+              }
+              return;
+            }
+            const row = payload.new as DbLocationRow;
+            if (row && row.user_id && row.user_id !== this.myUserId) {
+              this.upsertPeer(rowToSnapshot(row));
+            }
+          },
+        )
+        .on('broadcast', { event: 'location' }, ({ payload }) => {
+          if (this.closed || !payload) return;
+          const snap = payload as LocationSnapshot;
+          if (snap.userId && snap.userId !== this.myUserId) {
+            this.upsertPeer(snap);
+          }
+        })
+        .on('broadcast', { event: 'reaction' }, ({ payload }) => {
+          if (this.closed || !payload) return;
+          const data = payload as { targetUserId?: string; reaction?: IncomingReaction };
+          if (!data.reaction || data.reaction.fromUserId === this.myUserId) return;
+          if (!data.targetUserId || data.targetUserId === this.myUserId) {
+            this.callbacks.onIncomingReaction(data.reaction);
+          }
+        })
+        .subscribe((status) => {
+          if (this.closed) return;
+          if (status === 'SUBSCRIBED') {
+            this.callbacks.onStatusChange?.(true, 'Supabase Realtime 已上线');
+            this.callbacks.onRequestSelfBroadcast();
+          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+            this.callbacks.onStatusChange?.(false, '云端连接波动，将自动重试');
+          }
+        });
+
+      this.channel = channel;
+      // Reconciliation poll every 20s in case mobile network drops packets
+      this.pollTimer = window.setInterval(() => {
+        if (!this.closed) this.fetchRoomSnapshot(room);
+      }, 20_000);
+    } catch {
+      this.callbacks.onStatusChange?.(false, 'Supabase 初始化失败，请检查地址和 Key');
+    }
+  }
+
+  private async fetchRoomSnapshot(room: string): Promise<void> {
+    if (!this.supabase) return;
+    try {
+      const { data, error } = await this.supabase
+        .from('user_locations')
+        .select('*')
+        .eq('room_code', room);
+      if (error || !data || this.closed) return;
+      const now = Date.now();
+      for (const row of data as DbLocationRow[]) {
+        if (row.user_id === this.myUserId) continue;
+        const snap = rowToSnapshot(row);
+        const prev = this.peers.get(snap.userId);
+        this.peers.set(snap.userId, snapshotToFriend(snap, prev, now));
+      }
+      this.emitPeers();
+    } catch {
+      // Ignore transient network errors
+    }
+  }
+
+  private upsertPeer(snap: LocationSnapshot): void {
+    const prev = this.peers.get(snap.userId);
+    this.peers.set(snap.userId, snapshotToFriend(snap, prev, Date.now()));
+    this.emitPeers();
+  }
+
+  private emitPeers(): void {
+    const now = Date.now();
+    const list = Array.from(this.peers.values()).map((p) => ({
+      ...p,
+      isOnline: now - p.lastUpdatedMs < 90_000,
+    }));
+    this.callbacks.onPeersChange(list);
+  }
+
+  requestPeersRefresh(): void {
+    if (this.closed || !this.config.enabled) return;
+    const room = this.config.roomCode.trim();
+    if (!room) return;
+    if (this.config.transport === 'local-room' && this.bc) {
+      this.bc.postMessage({ type: 'hello', fromUserId: this.myUserId } satisfies LocalRoomMessage);
+      return;
+    }
+    if (this.config.transport === 'supabase') {
+      this.fetchRoomSnapshot(room);
+    }
+  }
+
+  async publishLocation(snapshot: LocationSnapshot, persistToDb: boolean = true): Promise<void> {
+    if (this.closed || !this.config.enabled) return;
+    const normalized: LocationSnapshot = {
+      ...snapshot,
+      userId: this.myUserId,
+    };
+
+    if (this.config.transport === 'local-room' && this.bc) {
+      this.bc.postMessage({ type: 'location', snapshot: normalized } satisfies LocalRoomMessage);
+      return;
+    }
+
+    if (this.config.transport === 'supabase') {
+      // Fast ephemeral broadcast for butter-smooth real-time updates
+      if (this.channel) {
+        this.channel
+          .send({
+            type: 'broadcast',
+            event: 'location',
+            payload: normalized,
+          })
+          .catch(() => undefined);
+      }
+
+      if (persistToDb && this.supabase) {
+        await this.supabase
+          .from('user_locations')
+          .upsert(
+            {
+              room_code: normalized.roomCode,
+              user_id: normalized.userId,
+              display_name: normalized.displayName,
+              emoji: normalized.emoji,
+              avatar_url: normalized.avatarUrl,
+              color_from: normalized.colorFrom,
+              color_to: normalized.colorTo,
+              lat: normalized.coord.lat,
+              lng: normalized.coord.lng,
+              speed_kmh: normalized.speedKmh,
+              battery: normalized.battery,
+              is_charging: normalized.isCharging,
+              privacy_mode: normalized.privacyMode,
+              blur_radius_m: Math.round(normalized.blurRadiusMeters),
+              place_name: snapshot.placeName,
+              place_emoji: snapshot.placeEmoji,
+              status_bubble: snapshot.statusBubble || null,
+              status_bubble_expires_at: snapshot.statusBubbleExpiresAt
+                ? new Date(snapshot.statusBubbleExpiresAt).toISOString()
+                : null,
+              stay_start_at: new Date(snapshot.stayStartMs).toISOString(),
+              updated_at: new Date(snapshot.updatedAtMs).toISOString(),
+            },
+            { onConflict: 'room_code,user_id' },
+          )
+          .then(() => undefined, () => undefined);
+      }
+    }
+  }
+
+  async sendReaction(
+    targetUserId: string,
+    reaction: IncomingReaction,
+  ): Promise<void> {
+    if (this.closed || !this.config.enabled) return;
+
+    if (this.config.transport === 'local-room' && this.bc) {
+      this.bc.postMessage({
+        type: 'reaction',
+        targetUserId,
+        reaction,
+      } satisfies LocalRoomMessage);
+      return;
+    }
+
+    if (this.config.transport === 'supabase') {
+      if (this.channel) {
+        this.channel
+          .send({
+            type: 'broadcast',
+            event: 'reaction',
+            payload: { targetUserId, reaction },
+          })
+          .catch(() => undefined);
+      }
+      if (this.supabase) {
+        await this.supabase
+          .from('emoji_reactions')
+          .insert({
+            room_code: this.config.roomCode.trim(),
+            target_user_id: targetUserId,
+            sender_user_id: reaction.fromUserId,
+            sender_name: reaction.fromName,
+            emoji: reaction.emoji,
+            combo: reaction.combo,
+            kind: reaction.kind,
+          })
+          .then(() => undefined, () => undefined);
+      }
+    }
+  }
+
+  disconnect(): void {
+    this.closed = true;
+    if (this.pollTimer !== null) {
+      window.clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+    if (this.bc) {
+      try {
+        this.bc.postMessage({ type: 'bye', fromUserId: this.myUserId } satisfies LocalRoomMessage);
+      } catch {
+        // Ignore close race
+      }
+      this.bc.close();
+      this.bc = null;
+    }
+    if (this.channel && this.supabase) {
+      this.supabase.removeChannel(this.channel).catch(() => undefined);
+    }
+    this.channel = null;
+    this.supabase = null;
+    this.peers.clear();
+  }
+}
+
+export const DEFAULT_SYNC_CONFIG: SyncConfig = {
+  enabled: false,
+  transport: 'off',
+  showDemoFriends: true,
+  supabaseUrl: '',
+  supabaseAnonKey: '',
+  roomCode: '',
+  displayName: '我',
+};
