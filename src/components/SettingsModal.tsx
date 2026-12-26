@@ -1168,7 +1168,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   }}
                   className="w-full rounded-xl border border-fuchsia-300/40 bg-gradient-to-r from-indigo-500/35 via-fuchsia-500/35 to-pink-500/35 py-2 text-[11px] font-black text-fuchsia-100 hover:brightness-110"
                 >
-                  打开拖尾视觉实验室（2×2 实时对比调参）→
+                  打开 V3.0 Living Motion 拖尾实验室（真地图对比 + 12 场景）→
                 </button>
               </div>
             </div>

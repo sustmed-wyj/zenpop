@@ -46,6 +46,13 @@ import {
   type ArchStyleId,
   type ArchTimeOfDay,
 } from '../../landmarks3d/types';
+import { deriveTrailPalette } from '../../trailsV3/colorSystem';
+import {
+  buildTrailV3Samples,
+  classifyKinematicMode,
+  extractContinuousGeoSegment,
+} from '../../trailsV3/kinematics';
+import { DEFAULT_TRAIL_V3_PARAMS, type GeoTrailPoint } from '../../trailsV3/types';
 import { addVisitedPoint, computeFogStats, coordToCellKey } from '../../services/fogOfWar';
 import { CITY_PRESETS } from '../../services/simulation';
 import { buildPublishableLocation } from '../../services/syncService';
@@ -911,5 +918,104 @@ describe('3D architectural landmarks (Ping An Finance Centre)', () => {
     expect(imprDusk.shadowColor[2]).toBeGreaterThan(imprDusk.shadowColor[0]);
     expect(resolveAutoTimeOfDay(true)).toBe('night');
     expect(resolveAutoTimeOfDay(false)).toBe('day');
+  });
+});
+
+describe('Living Motion V3.0 trail engine', () => {
+  it('derives pure bounded palettes from avatar theme rings for dark and light maps', () => {
+    const light = deriveTrailPalette('#7c3aed', '#ec4899', false);
+    const dark = deriveTrailPalette('#7c3aed', '#ec4899', true);
+    for (const rgb of [
+      light.coreA,
+      light.coreB,
+      light.luminousCore,
+      light.edgeInk,
+      dark.coreA,
+      dark.coreB,
+      dark.luminousCore,
+      dark.edgeInk,
+    ]) {
+      for (const ch of rgb) {
+        expect(Number.isFinite(ch)).toBe(true);
+        expect(ch).toBeGreaterThanOrEqual(0);
+        expect(ch).toBeLessThanOrEqual(1);
+      }
+    }
+    // High luminance core & deeper ink boundary on light maps prevent muddy plastic film
+    expect(light.luminousCore[0]).toBeGreaterThan(light.edgeInk[0]);
+  });
+
+  it('guards against GPS abnormal jumps (> 1200m) and classifies walk/cycle/drive accurately', () => {
+    expect(classifyKinematicMode(0)).toBe('stopped');
+    expect(classifyKinematicMode(4.5)).toBe('walk');
+    expect(classifyKinematicMode(18)).toBe('cycle');
+    expect(classifyKinematicMode(46)).toBe('drive');
+
+    const pts: GeoTrailPoint[] = [
+      { lat: 22.540, lng: 114.050, timestampMs: 1, speedKmh: 20 },
+      { lat: 22.541, lng: 114.051, timestampMs: 2, speedKmh: 20 },
+      // ~2.8km abnormal GPS jump
+      { lat: 22.565, lng: 114.070, timestampMs: 3, speedKmh: 20 },
+      { lat: 22.566, lng: 114.071, timestampMs: 4, speedKmh: 20 },
+    ];
+    const clean = extractContinuousGeoSegment(pts);
+    expect(clean).toHaveLength(2);
+    expect(clean[0].lat).toBeCloseTo(22.565, 3);
+  });
+
+  it('projects geo points cleanly and executes 5-stage dissolution when stopped', () => {
+    const geo: GeoTrailPoint[] = [
+      { lat: 22.540, lng: 114.054, timestampMs: 1, speedKmh: 22 },
+      { lat: 22.541, lng: 114.056, timestampMs: 2, speedKmh: 22 },
+      { lat: 22.5405, lng: 114.058, timestampMs: 3, speedKmh: 22 },
+      { lat: 22.542, lng: 114.060, timestampMs: 4, speedKmh: 22 },
+    ];
+    const project = (lng: number, lat: number) => ({
+      x: (lng - 114.05) * 40000,
+      y: -(lat - 22.54) * 40000,
+    });
+    const moving = buildTrailV3Samples(
+      'u1',
+      geo,
+      { lat: 22.542, lng: 114.060 },
+      22,
+      0,
+      0,
+      1.0,
+      DEFAULT_TRAIL_V3_PARAMS,
+      1.0,
+      project,
+    );
+    expect(moving.length).toBeGreaterThan(10);
+    expect(moving[moving.length - 1].alpha).toBeGreaterThan(0.8);
+
+    const midStop = buildTrailV3Samples(
+      'u1',
+      geo,
+      { lat: 22.542, lng: 114.060 },
+      0,
+      -5,
+      DEFAULT_TRAIL_V3_PARAMS.dissolveSec * 0.55,
+      1.0,
+      DEFAULT_TRAIL_V3_PARAMS,
+      1.0,
+      project,
+    );
+    expect(midStop.length).toBeGreaterThan(0);
+    expect(midStop[0].dissolveMask).toBeLessThan(midStop[midStop.length - 1].dissolveMask);
+
+    const gone = buildTrailV3Samples(
+      'u1',
+      geo,
+      { lat: 22.542, lng: 114.060 },
+      0,
+      0,
+      DEFAULT_TRAIL_V3_PARAMS.dissolveSec + 0.5,
+      1.0,
+      DEFAULT_TRAIL_V3_PARAMS,
+      1.0,
+      project,
+    );
+    expect(gone).toHaveLength(0);
   });
 });
