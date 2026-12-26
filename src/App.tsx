@@ -69,6 +69,9 @@ import { getMoodMeta } from './utils/moods';
 import { findHangoutCandidate } from './utils/hangout';
 import { getWishlistCategoryMeta, toggleWishlistStatus } from './utils/wishlist';
 import { mergeVisitedCity } from './utils/cities';
+import { isTrackWorthyAccuracy, shouldAcceptGpsReading } from './utils/gpsFilter';
+import { parseBackup, serializeBackup } from './utils/backup';
+import { checkForAppUpdate } from './services/updateService';
 import {
   type SecretAchievementDef,
   unlockAchievementIfNew,
@@ -250,8 +253,11 @@ export function App() {
   const [pendingWishCoord, setPendingWishCoord] = useState<LatLng | null>(null);
   const [isPlacingWish, setIsPlacingWish] = useState(false);
   const [showHeartbeatModal, setShowHeartbeatModal] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateStatusText, setUpdateStatusText] = useState<string | null>(null);
   const lastPeekSentRef = useRef<Record<string, number>>({});
   const heartbeatSeqRef = useRef(1);
+  const lastGoodGpsRef = useRef<{ coord: LatLng; timestampMs: number } | null>(null);
 
   const [playbackActive, setPlaybackActive] = useState(false);
   const [playbackIndex, setPlaybackIndex] = useState(0);
@@ -773,10 +779,11 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedFriendId]);
 
-  // Record today's track points as user moves
+  // Record today's track points as user moves (skip coarse indoor GPS fixes)
   useEffect(() => {
+    if (user.isRealGps && !isTrackWorthyAccuracy(user.accuracyMeters)) return;
     setTodayTrack((prev) => appendTrackPoint(prev, user.coord, user.speedKmh, Date.now()));
-  }, [user.coord.lat, user.coord.lng, user.speedKmh]);
+  }, [user.coord.lat, user.coord.lng, user.speedKmh, user.isRealGps, user.accuracyMeters]);
 
   // Track playback animation timer
   useEffect(() => {
@@ -1125,20 +1132,22 @@ export function App() {
     publishSelfNow,
   ]);
 
-  // Instant bidirectional refresh on tab switch / window focus
+  // Instant bidirectional reconnect & offline catch-up on tab switch / foreground / network reconnect
   useEffect(() => {
     if (!syncConfig.enabled || syncConfig.transport === 'off' || !syncConfig.roomCode.trim()) {
       return;
     }
     const handleFocus = () => {
       if (document.visibilityState === 'hidden') return;
+      syncClientRef.current?.ensureConnectedAndRefresh();
       publishSelfNow(true);
-      syncClientRef.current?.requestPeersRefresh();
     };
     window.addEventListener('focus', handleFocus);
+    window.addEventListener('online', handleFocus);
     document.addEventListener('visibilitychange', handleFocus);
     return () => {
       window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('online', handleFocus);
       document.removeEventListener('visibilitychange', handleFocus);
     };
   }, [syncConfig.enabled, syncConfig.transport, syncConfig.roomCode, publishSelfNow]);
@@ -1186,6 +1195,16 @@ export function App() {
     let cleanup: () => void = () => {};
     listenNativeBackgroundLocation((loc) => {
       const coord = { lat: loc.lat, lng: loc.lng };
+      if (
+        !shouldAcceptGpsReading(lastGoodGpsRef.current, {
+          coord,
+          accuracyMeters: loc.accuracyMeters,
+          timestampMs: loc.timestampMs,
+        })
+      ) {
+        return;
+      }
+      lastGoodGpsRef.current = { coord, timestampMs: loc.timestampMs };
       setUser((u) => ({
         ...u,
         coord,
@@ -1216,6 +1235,7 @@ export function App() {
     requestCurrentPosition().then((reading) => {
       if (reading) {
         recentered = true;
+        lastGoodGpsRef.current = { coord: reading.coord, timestampMs: reading.timestampMs };
         setUser((u) => ({
           ...u,
           coord: reading.coord,
@@ -1241,6 +1261,16 @@ export function App() {
 
     const stopWatch = startPositionWatch(
       (reading) => {
+        if (
+          !shouldAcceptGpsReading(lastGoodGpsRef.current, {
+            coord: reading.coord,
+            accuracyMeters: reading.accuracyMeters,
+            timestampMs: reading.timestampMs,
+          })
+        ) {
+          return;
+        }
+        lastGoodGpsRef.current = { coord: reading.coord, timestampMs: reading.timestampMs };
         setUser((u) => ({
           ...u,
           coord: reading.coord,
@@ -1832,6 +1862,83 @@ export function App() {
     [showToast],
   );
 
+  const handleExportBackup = useCallback(() => {
+    const json = serializeBackup({
+      coupleSettings,
+      fogCells,
+      savedPlaces,
+      bumpMemories,
+      hangoutHistory,
+      visitedCities,
+      wishlistPins,
+      unlockedAchievements,
+      photoMoments,
+    });
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ZenPop-回忆备份-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast('回忆备份已导出 💾');
+  }, [
+    coupleSettings,
+    fogCells,
+    savedPlaces,
+    bumpMemories,
+    hangoutHistory,
+    visitedCities,
+    wishlistPins,
+    unlockedAchievements,
+    photoMoments,
+    showToast,
+  ]);
+
+  const handleImportBackup = useCallback(
+    (jsonText: string) => {
+      const data = parseBackup(jsonText);
+      if (!data) {
+        showToast('备份文件格式无效，请选择 ZenPop 导出的 JSON');
+        return;
+      }
+      if (data.coupleSettings.anniversaryDate) setCoupleSettings(data.coupleSettings);
+      if (Object.keys(data.fogCells).length > 0) setFogCells(data.fogCells);
+      if (data.savedPlaces.length > 0) setSavedPlaces(data.savedPlaces);
+      if (data.bumpMemories.length > 0) setBumpMemories(data.bumpMemories);
+      if (data.hangoutHistory.length > 0) setHangoutHistory(data.hangoutHistory);
+      if (data.visitedCities.length > 0) setVisitedCities(data.visitedCities);
+      if (data.wishlistPins.length > 0) setWishlistPins(data.wishlistPins);
+      if (data.unlockedAchievements.length > 0) setUnlockedAchievements(data.unlockedAchievements);
+      if (data.photoMoments.length > 0) setPhotoMoments(data.photoMoments);
+      playBump();
+      showToast('已成功恢复回忆备份 🎉');
+    },
+    [showToast],
+  );
+
+  const handleCheckUpdate = useCallback(async () => {
+    setCheckingUpdate(true);
+    try {
+      const info = await checkForAppUpdate();
+      if (info.hasUpdate) {
+        const msg = `发现新版本 v${info.latestVersion}！${info.notes ? `（${info.notes}）` : ''}点右侧按钮下载更新`;
+        setUpdateStatusText(msg);
+        showToast(`发现新版本 v${info.latestVersion} 🎉`);
+      } else {
+        const msg = info.notes
+          ? `当前已是最新版本 v${info.currentVersion}（${info.notes}）`
+          : `当前已是最新版本 v${info.currentVersion} ✓`;
+        setUpdateStatusText(msg);
+        showToast(`当前已是最新版本 v${info.currentVersion}`);
+      }
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }, [showToast]);
+
   const globalEffectiveMode = getEffectivePrivacyMode(privacy, undefined, nowMs);
 
   const currentProfile: UserProfile = {
@@ -2118,6 +2225,7 @@ export function App() {
         friends={friends}
         selectedFriendId={selectedFriendId}
         isSimWalk={isSimWalk}
+        useRealGps={useRealGps}
         bubbleOpen={showBubbleComposer}
         onSelectFriend={handleSelectFriend}
         onCenterMe={() => flyTo(user.coord, 15.2)}
@@ -2221,6 +2329,11 @@ export function App() {
           setGeofenceAlertsEnabled(next);
           showToast(next ? '已开启安全到达 / 靠近提醒 🔔' : '已关闭电子围栏提醒');
         }}
+        onExportBackup={handleExportBackup}
+        onImportBackup={handleImportBackup}
+        onCheckUpdate={handleCheckUpdate}
+        checkingUpdate={checkingUpdate}
+        updateStatusText={updateStatusText}
         onRemovePeer={async (peerId) => {
           const ok = await syncClientRef.current?.removePeer(peerId);
           if (ok) {

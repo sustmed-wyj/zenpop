@@ -1,18 +1,23 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Battery,
   Check,
   Cloud,
   Copy,
+  Download,
   Link2,
   MapPin,
   Plus,
+  RefreshCw,
   Shield,
   Smartphone,
   Trash2,
+  Upload,
   UserCircle,
   X,
 } from 'lucide-react';
+import schemaSqlRaw from '../../supabase/schema.sql?raw';
+import { APP_VERSION, DEFAULT_APK_URL } from '../services/updateService';
 import type {
   BackgroundKeepAliveMode,
   BackgroundStatus,
@@ -59,6 +64,11 @@ interface SettingsModalProps {
   onSimulateShake: () => void;
   onToggleWeatherFx: (next: boolean) => void;
   onToggleGeofenceAlerts: (next: boolean) => void;
+  onExportBackup: () => void;
+  onImportBackup: (jsonText: string) => void;
+  onCheckUpdate: () => Promise<void>;
+  checkingUpdate: boolean;
+  updateStatusText: string | null;
   onRemovePeer: (userId: string) => void;
   onAddSavedPlace: (name: string, emoji: string) => void;
   onDeleteSavedPlace: (id: string) => void;
@@ -93,6 +103,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSimulateShake,
   onToggleWeatherFx,
   onToggleGeofenceAlerts,
+  onExportBackup,
+  onImportBackup,
+  onCheckUpdate,
+  checkingUpdate,
+  updateStatusText,
   onRemovePeer,
   onAddSavedPlace,
   onDeleteSavedPlace,
@@ -104,6 +119,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [customPlaceName, setCustomPlaceName] = useState('');
   const [customPlaceEmoji, setCustomPlaceEmoji] = useState('📍');
+  const backupFileInputRef = useRef<HTMLInputElement | null>(null);
 
   if (!open) return null;
 
@@ -302,6 +318,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <p className="text-[10px] text-slate-400">
                       建表脚本见项目 <code className="text-indigo-300">supabase/schema.sql</code>（免费档 0 元，两人用绰绰有余）。
                     </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copyText(
+                          'schema',
+                          schemaSqlRaw,
+                          '已复制最新建表 SQL！粘到 Supabase SQL Editor 点 Run 即可升级离线历史表',
+                        )
+                      }
+                      className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/20 py-2 text-[11px] font-bold text-indigo-100 hover:bg-indigo-500/35"
+                    >
+                      {copiedKey === 'schema' ? (
+                        <Check className="h-3.5 w-3.5" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      <span>{copiedKey === 'schema' ? '已复制最新建表 SQL' : '复制最新建表 SQL'}</span>
+                    </button>
                   </>
                 )}
 
@@ -576,6 +610,84 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <p className="mt-2 rounded-xl bg-slate-950/50 px-2.5 py-2 text-[10px] text-amber-200/90">
                   先在「💑 情侣联机 → 云端互通」填好 Supabase URL、Anon Key 和房间暗号，这里会自动生成专属快捷指令参数。
                 </p>
+              )}
+            </div>
+
+            {/* Backup & Version Check Card */}
+            <div className="space-y-2.5 rounded-2xl border border-emerald-400/30 bg-emerald-500/10 p-3 text-[11px] text-slate-200">
+              <div className="flex items-center justify-between">
+                <div className="font-black text-emerald-100">
+                  💾 回忆数据备份与版本更新
+                </div>
+                <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold text-emerald-100">
+                  v{APP_VERSION}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={onExportBackup}
+                  className="flex items-center justify-center gap-1 rounded-xl bg-white/15 py-2 text-[11px] font-bold text-white hover:bg-white/25"
+                >
+                  <Download className="h-3.5 w-3.5 text-emerald-300" />
+                  <span>导出回忆备份</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => backupFileInputRef.current?.click()}
+                  className="flex items-center justify-center gap-1 rounded-xl bg-white/15 py-2 text-[11px] font-bold text-white hover:bg-white/25"
+                >
+                  <Upload className="h-3.5 w-3.5 text-sky-300" />
+                  <span>导入恢复备份</span>
+                </button>
+                <input
+                  ref={backupFileInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      if (typeof reader.result === 'string') {
+                        onImportBackup(reader.result);
+                      }
+                    };
+                    reader.readAsText(file);
+                    e.target.value = '';
+                  }}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={checkingUpdate}
+                  onClick={() => {
+                    onCheckUpdate().catch(() => undefined);
+                  }}
+                  className="flex items-center justify-center gap-1 rounded-xl bg-emerald-500/35 py-2 text-[11px] font-bold text-white hover:bg-emerald-500/50 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
+                  <span>{checkingUpdate ? '检查中…' : '检查新版本'}</span>
+                </button>
+                <a
+                  href={DEFAULT_APK_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center justify-center gap-1 rounded-xl border border-white/20 bg-white/10 py-2 text-[11px] font-bold text-white hover:bg-white/20"
+                >
+                  <Download className="h-3.5 w-3.5 text-pink-300" />
+                  <span>下载最新 APK</span>
+                </a>
+              </div>
+
+              {updateStatusText && (
+                <div className="rounded-xl bg-slate-950/55 px-2.5 py-1.5 text-[10px] text-emerald-100">
+                  {updateStatusText}
+                </div>
               )}
             </div>
           </div>

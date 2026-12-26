@@ -17,8 +17,8 @@ import {
   formatDuration,
   formatEta,
   formatSpeedLabel,
-  wgs84ToGcj02,
 } from '../utils/coordTransform';
+import { openAmapNavigation } from '../utils/amapLinks';
 import { PRIVACY_MODE_META } from '../utils/privacy';
 import { getMoodMeta } from '../utils/moods';
 
@@ -83,9 +83,7 @@ export const FriendSheet: React.FC<FriendSheetProps> = ({
   };
 
   const openAmapNav = (coord: LatLng, name: string) => {
-    const gcj = wgs84ToGcj02(coord.lat, coord.lng);
-    const url = `https://uri.amap.com/navigation?to=${gcj.lng.toFixed(6)},${gcj.lat.toFixed(6)},${encodeURIComponent(name)}&mode=walk&src=zenpop&coordinate=gaode`;
-    window.open(url, '_blank', 'noopener,noreferrer');
+    openAmapNavigation(coord, name);
   };
 
   const batteryColor =

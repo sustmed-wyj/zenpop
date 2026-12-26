@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { CheckCircle2, MapPin, Navigation, Plus, Trash2, X } from 'lucide-react';
 import type { LatLng, WishlistCategory, WishlistPin } from '../types';
 import { getWishlistCategoryMeta, WISHLIST_CATEGORIES } from '../utils/wishlist';
-import { formatDistance, distanceMeters, wgs84ToGcj02 } from '../utils/coordTransform';
+import { formatDistance, distanceMeters } from '../utils/coordTransform';
+import { openAmapNavigation } from '../utils/amapLinks';
 
 interface WishlistModalProps {
   open: boolean;
@@ -95,9 +96,7 @@ export const WishlistModal: React.FC<WishlistModalProps> = ({
   };
 
   const openAmap = (pin: WishlistPin) => {
-    const gcj = wgs84ToGcj02(pin.coord.lat, pin.coord.lng);
-    const url = `https://uri.amap.com/navigation?to=${gcj.lng.toFixed(6)},${gcj.lat.toFixed(6)},${encodeURIComponent(pin.title)}&mode=walk&src=zenpop&coordinate=gaode`;
-    window.open(url, '_blank', 'noopener,noreferrer');
+    openAmapNavigation(pin.coord, pin.title);
   };
 
   return (

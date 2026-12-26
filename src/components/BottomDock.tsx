@@ -15,6 +15,7 @@ interface BottomDockProps {
   friends: Friend[];
   selectedFriendId: string | null;
   isSimWalk: boolean;
+  useRealGps: boolean;
   bubbleOpen: boolean;
   onSelectFriend: (friendId: string) => void;
   onCenterMe: () => void;
@@ -31,6 +32,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   friends,
   selectedFriendId,
   isSimWalk,
+  useRealGps,
   bubbleOpen,
   onSelectFriend,
   onCenterMe,
@@ -42,13 +44,14 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   onOpenTimeline,
   onTriggerDemoBump,
 }) => {
+  const showWalkButton = !useRealGps || isSimWalk;
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex flex-col items-center gap-2 px-3 pb-safe">
       {/* Quick floating action row (horizontally scrollable for compact iPhone screens) */}
       <div className="pointer-events-auto flex max-w-full items-center gap-1.5 overflow-x-auto px-1 no-scrollbar">
         <button
           onClick={onCenterMe}
-          className="glass-pill flex shrink-0 items-center gap-1 rounded-full px-3 py-2 text-xs font-bold text-white transition hover:scale-105 active:scale-95"
+          className="glass-pill flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:scale-105 active:scale-95"
         >
           <LocateFixed className="h-3.5 w-3.5 text-indigo-300" />
           <span>回到我</span>
@@ -56,7 +59,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
 
         <button
           onClick={onOpenPhotoMoment}
-          className="glass-pill flex shrink-0 items-center gap-1 rounded-full border-pink-400/40 bg-pink-500/20 px-3 py-2 text-xs font-bold text-pink-50 transition hover:scale-105 active:scale-95"
+          className="glass-pill flex shrink-0 items-center gap-1 rounded-full border-pink-400/40 bg-pink-500/20 px-2.5 py-1.5 text-[11px] font-bold text-pink-50 transition hover:scale-105 active:scale-95"
         >
           <Camera className="h-3.5 w-3.5 text-pink-300" />
           <span>po图</span>
@@ -64,7 +67,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
 
         <button
           onClick={onOpenWishlist}
-          className="glass-pill flex shrink-0 items-center gap-1 rounded-full border-amber-400/40 bg-amber-500/20 px-3 py-2 text-xs font-bold text-amber-50 transition hover:scale-105 active:scale-95"
+          className="glass-pill flex shrink-0 items-center gap-1 rounded-full border-amber-400/40 bg-amber-500/20 px-2.5 py-1.5 text-[11px] font-bold text-amber-50 transition hover:scale-105 active:scale-95"
         >
           <Star className="h-3.5 w-3.5 text-amber-300" />
           <span>心愿</span>
@@ -72,7 +75,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
 
         <button
           onClick={onOpenHeartbeat}
-          className="glass-pill flex shrink-0 items-center gap-1 rounded-full border-rose-400/45 bg-rose-500/20 px-3 py-2 text-xs font-bold text-rose-50 transition hover:scale-105 active:scale-95"
+          className="glass-pill flex shrink-0 items-center gap-1 rounded-full border-rose-400/45 bg-rose-500/20 px-2.5 py-1.5 text-[11px] font-bold text-rose-50 transition hover:scale-105 active:scale-95"
         >
           <HeartHandshake className="h-3.5 w-3.5 text-rose-300" />
           <span>心跳</span>
@@ -80,7 +83,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
 
         <button
           onClick={onToggleBubble}
-          className={`glass-pill flex shrink-0 items-center gap-1 rounded-full px-3 py-2 text-xs font-bold transition hover:scale-105 active:scale-95 ${
+          className={`glass-pill flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-bold transition hover:scale-105 active:scale-95 ${
             bubbleOpen
               ? 'border-pink-400/80 bg-pink-500/35 text-pink-100'
               : 'text-white'
@@ -92,27 +95,29 @@ export const BottomDock: React.FC<BottomDockProps> = ({
 
         <button
           onClick={onOpenTimeline}
-          className="glass-pill flex shrink-0 items-center gap-1 rounded-full px-3 py-2 text-xs font-bold text-white transition hover:scale-105 active:scale-95"
+          className="glass-pill flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:scale-105 active:scale-95"
         >
           <Heart className="h-3.5 w-3.5 text-rose-300" />
           <span>回忆</span>
         </button>
 
-        <button
-          onClick={onToggleSimWalk}
-          className={`glass-pill flex shrink-0 items-center gap-1 rounded-full px-3 py-2 text-xs font-bold transition hover:scale-105 active:scale-95 ${
-            isSimWalk
-              ? 'border-sky-400/80 bg-sky-500/35 text-sky-100'
-              : 'text-white'
-          }`}
-        >
-          <Footprints className="h-3.5 w-3.5 text-sky-300" />
-          <span>{isSimWalk ? '停止' : '漫步'}</span>
-        </button>
+        {showWalkButton && (
+          <button
+            onClick={onToggleSimWalk}
+            className={`glass-pill flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-bold transition hover:scale-105 active:scale-95 ${
+              isSimWalk
+                ? 'border-sky-400/80 bg-sky-500/35 text-sky-100'
+                : 'text-white'
+            }`}
+          >
+            <Footprints className="h-3.5 w-3.5 text-sky-300" />
+            <span>{isSimWalk ? '停止' : '漫步'}</span>
+          </button>
+        )}
 
         <button
           onClick={onTriggerDemoBump}
-          className="glass-pill flex shrink-0 items-center gap-1 rounded-full border-pink-400/40 bg-gradient-to-r from-pink-500/30 to-amber-500/30 px-3 py-2 text-xs font-bold text-white transition hover:scale-105 active:scale-95"
+          className="glass-pill flex shrink-0 items-center gap-1 rounded-full border-pink-400/40 bg-gradient-to-r from-pink-500/30 to-amber-500/30 px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:scale-105 active:scale-95"
         >
           <Sparkles className="h-3.5 w-3.5 text-amber-300" />
           <span>碰一碰</span>

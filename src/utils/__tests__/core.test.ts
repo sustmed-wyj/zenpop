@@ -13,6 +13,10 @@ import { SECRET_ACHIEVEMENTS, unlockAchievementIfNew } from '../achievements';
 import { findHangoutCandidate } from '../hangout';
 import { toggleWishlistStatus } from '../wishlist';
 import { matchChineseCity, mergeVisitedCity } from '../cities';
+import { shouldAcceptGpsReading } from '../gpsFilter';
+import { buildAmapNavUrls, buildAmapSearchUrls } from '../amapLinks';
+import { parseBackup, serializeBackup } from '../backup';
+import { compareVersions } from '../../services/updateService';
 import { DEFAULT_PRIVACY_SETTINGS, resolveVisibleLocation } from '../privacy';
 import { buildInviteUrl, decodeInviteCode, encodeInviteCode } from '../invite';
 import { buildIosShortcutGuide } from '../iosShortcut';
@@ -506,5 +510,77 @@ describe('hangout, wishlist & visited cities', () => {
 
     const r3 = mergeVisitedCity(r2.next, { lat: 31.235, lng: 121.48 }, 'me', 3000);
     expect(r3.changed).toBe(false);
+  });
+});
+
+describe('GPS filter, Amap URLs, backup & version compare', () => {
+  it('filters coarse indoor GPS drift and impossible jumps while accepting cold-start', () => {
+    const base = { lat: 31.2304, lng: 121.4737 };
+    expect(
+      shouldAcceptGpsReading(null, { coord: base, accuracyMeters: 150, timestampMs: 1000 }),
+    ).toBe(true);
+    expect(
+      shouldAcceptGpsReading(
+        { coord: base, timestampMs: 1000 },
+        { coord: base, accuracyMeters: 120, timestampMs: 5000 },
+      ),
+    ).toBe(false);
+    expect(
+      shouldAcceptGpsReading(
+        { coord: base, timestampMs: 1000 },
+        { coord: { lat: 31.25, lng: 121.49 }, accuracyMeters: 45, timestampMs: 4000 },
+      ),
+    ).toBe(false);
+    expect(
+      shouldAcceptGpsReading(
+        { coord: base, timestampMs: 1000 },
+        { coord: { lat: 31.2308, lng: 121.474 }, accuracyMeters: 18, timestampMs: 6000 },
+      ),
+    ).toBe(true);
+  });
+
+  it('builds GCJ-02 Amap search and navigation deep links for Android, iOS, and Web', () => {
+    const wgs = { lat: 31.2304, lng: 121.4737 };
+    const search = buildAmapSearchUrls(wgs, '咖啡奶茶');
+    expect(search.androidUrl).toContain('androidamap://arroundpoi?');
+    expect(search.iosUrl).toContain('iosamap://poi?');
+    expect(search.webUrl).toContain('https://uri.amap.com/search?');
+
+    const nav = buildAmapNavUrls(wgs, '外滩');
+    expect(nav.androidUrl).toContain('androidamap://route/plan/');
+    expect(nav.iosUrl).toContain('iosamap://path?');
+    expect(nav.webUrl).toContain('https://uri.amap.com/navigation?');
+  });
+
+  it('round-trips ZenPop backup JSON and rejects invalid payloads', () => {
+    const raw = serializeBackup(
+      {
+        coupleSettings: { anniversaryDate: '2025-12-27' },
+        fogCells: {},
+        savedPlaces: [],
+        bumpMemories: [],
+        hangoutHistory: [],
+        visitedCities: [],
+        wishlistPins: [],
+        unlockedAchievements: [{ id: 'goodnight', unlockedAtMs: 100 }],
+        photoMoments: [],
+      },
+      999,
+    );
+    const parsed = parseBackup(raw);
+    expect(parsed?.app).toBe('ZenPop');
+    expect(parsed?.version).toBe(1);
+    expect(parsed?.coupleSettings.anniversaryDate).toBe('2025-12-27');
+    expect(parsed?.unlockedAchievements).toHaveLength(1);
+
+    expect(parseBackup('not json')).toBeNull();
+    expect(parseBackup('{"app":"Other","version":1}')).toBeNull();
+  });
+
+  it('compares semantic versions accurately', () => {
+    expect(compareVersions('1.2.0', '1.1.9')).toBe(1);
+    expect(compareVersions('v1.2.0', '1.2.0')).toBe(0);
+    expect(compareVersions('1.2.0', '1.3.0')).toBe(-1);
+    expect(compareVersions('1.10.0', '1.2.0')).toBe(1);
   });
 });

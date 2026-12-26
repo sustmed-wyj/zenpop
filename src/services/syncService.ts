@@ -291,6 +291,7 @@ export class RealtimeSyncClient {
   private config: SyncConfig;
   private callbacks: RealtimeCallbacks;
   private closed = false;
+  private channelSubscribed = false;
 
   constructor(config: SyncConfig, myUserId: string, callbacks: RealtimeCallbacks) {
     this.config = config;
@@ -437,10 +438,14 @@ export class RealtimeSyncClient {
         .subscribe((status) => {
           if (this.closed) return;
           if (status === 'SUBSCRIBED') {
+            this.channelSubscribed = true;
             this.callbacks.onStatusChange?.(true, 'Supabase Realtime 已上线');
             this.callbacks.onRequestSelfBroadcast();
-          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-            this.callbacks.onStatusChange?.(false, '云端连接波动，将自动重试');
+          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            this.channelSubscribed = false;
+            if (status !== 'CLOSED') {
+              this.callbacks.onStatusChange?.(false, '云端连接波动，将自动重试');
+            }
           }
         });
 
@@ -500,6 +505,28 @@ export class RealtimeSyncClient {
     }
     if (this.config.transport === 'supabase') {
       this.fetchRoomSnapshot(room);
+    }
+  }
+
+  /**
+   * Re-establishes a dropped mobile WebSocket (e.g. after iOS background suspension)
+   * and pulls any missed room snapshots, chat messages, photos, and wishlist pins.
+   */
+  ensureConnectedAndRefresh(): void {
+    if (!this.config.enabled || this.config.transport === 'off') return;
+    const room = this.config.roomCode.trim();
+    if (!room) return;
+    if (this.config.transport === 'local-room') {
+      this.requestPeersRefresh();
+      return;
+    }
+    if (this.config.transport === 'supabase') {
+      if (!this.channelSubscribed || !this.channel || this.closed) {
+        this.connect();
+        return;
+      }
+      this.fetchRoomSnapshot(room);
+      this.fetchOptionalHistory(room);
     }
   }
 
@@ -886,6 +913,7 @@ export class RealtimeSyncClient {
 
   disconnect(): void {
     this.closed = true;
+    this.channelSubscribed = false;
     if (this.pollTimer !== null) {
       window.clearInterval(this.pollTimer);
       this.pollTimer = null;

@@ -1,18 +1,24 @@
+import { useState } from 'react';
 import type { MidpointTarget } from '../types';
-import { formatDistance, formatEta, wgs84ToGcj02 } from '../utils/coordTransform';
+import { formatDistance, formatEta } from '../utils/coordTransform';
+import { openAmapAroundSearch } from '../utils/amapLinks';
 
 interface MidpointCardProps {
   target: MidpointTarget | null;
   onClose: () => void;
 }
 
-export function MidpointCard({ target, onClose }: MidpointCardProps) {
-  if (!target) return null;
+const DATE_KEYWORDS = [
+  { label: '美食', emoji: '🍜' },
+  { label: '咖啡奶茶', emoji: '🥤' },
+  { label: '电影', emoji: '🎬' },
+  { label: '公园', emoji: '🌿' },
+];
 
-  const gcj = wgs84ToGcj02(target.coord.lat, target.coord.lng);
-  const amapSearchUrl = `https://uri.amap.com/search?keyword=${encodeURIComponent(
-    '美食|咖啡|奶茶',
-  )}&center=${gcj.lng.toFixed(6)},${gcj.lat.toFixed(6)}&callnative=1`;
+export function MidpointCard({ target, onClose }: MidpointCardProps) {
+  const [selectedKeyword, setSelectedKeyword] = useState('美食');
+
+  if (!target) return null;
 
   return (
     <div className="pointer-events-none fixed bottom-[136px] left-0 right-0 z-30 flex justify-center px-3">
@@ -54,15 +60,34 @@ export function MidpointCard({ target, onClose }: MidpointCardProps) {
           </div>
         </div>
 
-        <div className="mt-3 flex gap-2">
-          <a
-            href={amapSearchUrl}
-            target="_blank"
-            rel="noopener noreferrer"
+        <div className="mt-2.5 grid grid-cols-4 gap-1.5">
+          {DATE_KEYWORDS.map((kw) => {
+            const active = selectedKeyword === kw.label;
+            return (
+              <button
+                key={kw.label}
+                type="button"
+                onClick={() => setSelectedKeyword(kw.label)}
+                className={`rounded-xl border py-1 text-[10px] font-bold transition ${
+                  active
+                    ? 'border-pink-400 bg-pink-500/30 text-white'
+                    : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/15'
+                }`}
+              >
+                {kw.emoji} {kw.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-2.5 flex gap-2">
+          <button
+            type="button"
+            onClick={() => openAmapAroundSearch(target.coord, selectedKeyword)}
             className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-500 via-purple-500 to-pink-500 px-3 py-2 text-xs font-bold text-white shadow-lg active:scale-95 transition-transform"
           >
-            <span>高德搜附近吃喝玩乐</span>
-          </a>
+            <span>高德一键搜「{selectedKeyword}」</span>
+          </button>
         </div>
       </div>
     </div>
