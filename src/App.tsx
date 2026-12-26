@@ -17,6 +17,8 @@ import { TrackPlaybackBar } from './components/TrackPlaybackBar';
 import { WeatherFxOverlay } from './components/WeatherFxOverlay';
 import { AchievementBanner } from './components/AchievementBanner';
 import { MidpointCard } from './components/MidpointCard';
+import { WishlistModal } from './components/WishlistModal';
+import { HeartbeatOverlay, IncomingHeartbeatPulse } from './components/HeartbeatOverlay';
 import type {
   BackgroundKeepAliveMode,
   BackgroundStatus,
@@ -29,6 +31,7 @@ import type {
   EmojiParticle,
   FogCell,
   Friend,
+  HangoutSession,
   IncomingReaction,
   LatLng,
   MapStyleId,
@@ -44,7 +47,10 @@ import type {
   UnlockedAchievement,
   UserProfile,
   UserState,
+  VisitedCityRecord,
   WeatherInfo,
+  WishlistCategory,
+  WishlistPin,
 } from './types';
 import { bearingDegrees, computeMidpoint, distanceMeters } from './utils/coordTransform';
 import { DEFAULT_PRIVACY_SETTINGS, getEffectivePrivacyMode } from './utils/privacy';
@@ -60,11 +66,14 @@ import { fetchLiveWeather } from './services/weatherService';
 import { requestShakePermission, startShakeDetector } from './services/shakeService';
 import { detectGeofenceTransitions } from './utils/geofence';
 import { getMoodMeta } from './utils/moods';
+import { findHangoutCandidate } from './utils/hangout';
+import { getWishlistCategoryMeta, toggleWishlistStatus } from './utils/wishlist';
+import { mergeVisitedCity } from './utils/cities';
 import {
   type SecretAchievementDef,
   unlockAchievementIfNew,
 } from './utils/achievements';
-import { playBump, playFreeze, playPing, playPop, setSoundMuted } from './utils/sound';
+import { playBump, playFreeze, playHeartbeat, playPing, playPop, setSoundMuted } from './utils/sound';
 import { decodeInviteCode } from './utils/invite';
 import { addVisitedPoint, computeFogStats, seedStarterFog } from './services/fogOfWar';
 import {
@@ -118,6 +127,9 @@ const STORAGE_KEYS = {
   shakeEnabled: 'zenpop:shakeEnabled',
   weatherFxEnabled: 'zenpop:weatherFxEnabled',
   geofenceAlertsEnabled: 'zenpop:geofenceAlertsEnabled',
+  wishlistPins: 'zenpop:wishlistPins',
+  visitedCities: 'zenpop:visitedCities',
+  hangoutHistory: 'zenpop:hangoutHistory',
 };
 
 function loadTabProfile(): UserProfile | null {
@@ -224,6 +236,22 @@ export function App() {
   const [weatherFxEnabled, setWeatherFxEnabled] = useState(true);
   const [geofenceAlertsEnabled, setGeofenceAlertsEnabled] = useState(true);
   const [midpointTarget, setMidpointTarget] = useState<MidpointTarget | null>(null);
+  const [wishlistPins, setWishlistPins] = useState<WishlistPin[]>([]);
+  const [visitedCities, setVisitedCities] = useState<VisitedCityRecord[]>([]);
+  const [hangoutHistory, setHangoutHistory] = useState<HangoutSession[]>([]);
+  const [activeHangout, setActiveHangout] = useState<HangoutSession | null>(null);
+  const [peekBanner, setPeekBanner] = useState<{ fromName: string; ts: number } | null>(null);
+  const [incomingHeartbeat, setIncomingHeartbeat] = useState<{
+    fromName: string;
+    seq: number;
+  } | null>(null);
+  const [showWishlistModal, setShowWishlistModal] = useState(false);
+  const [selectedWishlistPin, setSelectedWishlistPin] = useState<WishlistPin | null>(null);
+  const [pendingWishCoord, setPendingWishCoord] = useState<LatLng | null>(null);
+  const [isPlacingWish, setIsPlacingWish] = useState(false);
+  const [showHeartbeatModal, setShowHeartbeatModal] = useState(false);
+  const lastPeekSentRef = useRef<Record<string, number>>({});
+  const heartbeatSeqRef = useRef(1);
 
   const [playbackActive, setPlaybackActive] = useState(false);
   const [playbackIndex, setPlaybackIndex] = useState(0);
@@ -388,6 +416,9 @@ export function App() {
         storedShake,
         storedWeatherFx,
         storedGeofence,
+        storedWishlist,
+        storedCities,
+        storedHangouts,
       ] = await Promise.all([
         loadJson<string | null>(STORAGE_KEYS.cityId, null),
         loadJson<MapStyleId | null>(STORAGE_KEYS.mapStyle, null),
@@ -409,8 +440,32 @@ export function App() {
         loadJson<boolean>(STORAGE_KEYS.shakeEnabled, false),
         loadJson<boolean>(STORAGE_KEYS.weatherFxEnabled, true),
         loadJson<boolean>(STORAGE_KEYS.geofenceAlertsEnabled, true),
+        loadJson<WishlistPin[] | null>(STORAGE_KEYS.wishlistPins, null),
+        loadJson<VisitedCityRecord[] | null>(STORAGE_KEYS.visitedCities, null),
+        loadJson<HangoutSession[] | null>(STORAGE_KEYS.hangoutHistory, null),
       ]);
       if (!alive) return;
+      if (storedWishlist && Array.isArray(storedWishlist)) setWishlistPins(storedWishlist);
+      if (storedCities && Array.isArray(storedCities)) {
+        setVisitedCities((cur) => {
+          const map = new Map<string, VisitedCityRecord>();
+          for (const c of [...storedCities, ...cur]) {
+            const existing = map.get(c.cityId);
+            if (!existing) {
+              map.set(c.cityId, c);
+            } else {
+              map.set(c.cityId, {
+                ...existing,
+                visitedByMe: existing.visitedByMe || c.visitedByMe,
+                visitedByPartner: existing.visitedByPartner || c.visitedByPartner,
+              });
+            }
+          }
+          const merged = Array.from(map.values());
+          return mergeVisitedCity(merged, latestUserRef.current.coord, 'me').next;
+        });
+      }
+      if (storedHangouts && Array.isArray(storedHangouts)) setHangoutHistory(storedHangouts);
       if (storedPlaces && Array.isArray(storedPlaces)) setSavedPlaces(storedPlaces);
       if (storedChats && Array.isArray(storedChats)) setChatMessages(storedChats);
       if (storedStats && storedStats.date === getTodayDateKey()) setDailyStats(storedStats);
@@ -604,6 +659,75 @@ export function App() {
   useEffect(() => {
     saveJson(STORAGE_KEYS.geofenceAlertsEnabled, geofenceAlertsEnabled);
   }, [geofenceAlertsEnabled]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.wishlistPins, wishlistPins);
+  }, [wishlistPins]);
+
+  useEffect(() => {
+    if (visitedCities.length > 0) {
+      saveJson(STORAGE_KEYS.visitedCities, visitedCities);
+    }
+  }, [visitedCities]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.hangoutHistory, hangoutHistory.slice(0, 40));
+  }, [hangoutHistory]);
+
+  // Automatically record visited Chinese cities for me
+  useEffect(() => {
+    setVisitedCities((prev) => {
+      const res = mergeVisitedCity(prev, user.coord, 'me');
+      return res.changed ? res.next : prev;
+    });
+  }, [user.coord.lat, user.coord.lng]);
+
+  // Automatically record visited Chinese cities for real partners (skipping blurred/frozen)
+  useEffect(() => {
+    if (realFriends.length === 0) return;
+    setVisitedCities((prev) => {
+      let cur = prev;
+      let anyChanged = false;
+      for (const rf of realFriends) {
+        if (rf.privacyMode === 'blurred' || rf.privacyMode === 'frozen') continue;
+        const res = mergeVisitedCity(cur, rf.coord, 'partner');
+        if (res.changed) {
+          cur = res.next;
+          anyChanged = true;
+        }
+      }
+      return anyChanged ? cur : prev;
+    });
+  }, [realFriends]);
+
+  // Hangout Mode flame detection (80m enter / 120m exit hysteresis)
+  useEffect(() => {
+    const candidate = findHangoutCandidate(user.coord, friends, activeHangout?.friendId ?? null);
+    if (candidate) {
+      setActiveHangout((cur) => {
+        if (cur && cur.friendId === candidate.friend.id) {
+          return { ...cur, coord: candidate.midpoint };
+        }
+        return {
+          id: `ho_${Date.now().toString(36)}`,
+          friendId: candidate.friend.id,
+          friendName: candidate.friend.name,
+          friendEmoji: candidate.friend.emoji,
+          startedAtMs: Date.now(),
+          endedAtMs: null,
+          coord: candidate.midpoint,
+          placeName: user.placeName || city.name,
+        };
+      });
+    } else if (activeHangout) {
+      const endedAt = Date.now();
+      if (endedAt - activeHangout.startedAtMs >= 60_000) {
+        setHangoutHistory((prev) => [{ ...activeHangout, endedAtMs: endedAt }, ...prev].slice(0, 40));
+      }
+      setActiveHangout(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user.coord.lat, user.coord.lng, friends, city.name, user.placeName]);
 
   // Secret achievement: explorer (only after user genuinely expands beyond starter fog cells)
   const initialFogCountRef = useRef<number | null>(null);
@@ -807,6 +931,23 @@ export function App() {
           });
         }
       },
+      onWishlistUpsert: (pin) => {
+        setWishlistPins((prev) => {
+          const exists = prev.some((p) => p.id === pin.id);
+          return exists ? prev.map((p) => (p.id === pin.id ? pin : p)) : [pin, ...prev];
+        });
+        showToast(`📌 心愿清单已同步：「${pin.title}」`);
+      },
+      onWishlistDelete: (pinId) => {
+        setWishlistPins((prev) => prev.filter((p) => p.id !== pinId));
+      },
+      onWishlistLoaded: (pins) => {
+        setWishlistPins((prev) => {
+          const map = new Map(prev.map((p) => [p.id, p]));
+          pins.forEach((p) => map.set(p.id, p));
+          return Array.from(map.values()).sort((a, b) => b.createdAtMs - a.createdAtMs);
+        });
+      },
       onIncomingReaction: (reaction: IncomingReaction) => {
         if (reaction.kind === 'poke') {
           playPing();
@@ -852,6 +993,26 @@ export function App() {
           spawnEmojiBurst('💗', { x: window.innerWidth / 2, y: window.innerHeight * 0.48 }, 14);
           spawnEmojiBurst('💕', { x: window.innerWidth / 2, y: window.innerHeight * 0.48 }, 10);
           showToast(`${reaction.fromName} 刚刚摇了摇手机，正在隔空想你 💗`);
+          return;
+        }
+
+        if (reaction.kind === 'peek') {
+          const ts = Date.now();
+          setPeekBanner({ fromName: reaction.fromName, ts });
+          window.setTimeout(() => {
+            setPeekBanner((cur) => (cur && cur.ts === ts ? null : cur));
+          }, 3600);
+          return;
+        }
+
+        if (reaction.kind === 'heartbeat') {
+          const seq = heartbeatSeqRef.current++;
+          playHeartbeat();
+          triggerHaptic('medium');
+          setIncomingHeartbeat({ fromName: reaction.fromName, seq });
+          window.setTimeout(() => {
+            setIncomingHeartbeat((cur) => (cur && cur.seq === seq ? null : cur));
+          }, 1600);
           return;
         }
 
@@ -1220,9 +1381,24 @@ export function App() {
         setDemoFriends((prev) =>
           prev.map((f) => (f.id === friendId ? { ...f, unreadCount: 0 } : f)),
         );
+        if (target.isRealFriend && syncClientRef.current) {
+          const now = Date.now();
+          const lastPeek = lastPeekSentRef.current[target.id] ?? 0;
+          if (now - lastPeek > 15_000) {
+            lastPeekSentRef.current[target.id] = now;
+            syncClientRef.current.sendReaction(target.id, {
+              fromUserId: user.id,
+              fromName: user.name,
+              emoji: '👀',
+              combo: 1,
+              kind: 'peek',
+              timestampMs: now,
+            });
+          }
+        }
       }
     },
-    [friends, flyTo, city.zoom],
+    [friends, flyTo, city.zoom, user.id, user.name],
   );
 
   const handleSendEmoji = useCallback(
@@ -1571,10 +1747,87 @@ export function App() {
 
   const handleMapClickCoord = useCallback(
     (wgsCoord: LatLng) => {
+      if (isPlacingWish) {
+        setPendingWishCoord(wgsCoord);
+        setIsPlacingWish(false);
+        setSelectedWishlistPin(null);
+        setShowWishlistModal(true);
+        playPop(4);
+        return;
+      }
       walkTargetRef.current = wgsCoord;
       setAutoExplore(false);
       playPop(2);
       showToast('正在漫步前往目标位置…');
+    },
+    [isPlacingWish, showToast],
+  );
+
+  const handleSendHeartbeatPulse = useCallback(() => {
+    playHeartbeat();
+    triggerHaptic('light');
+    const partner =
+      latestRealFriendsRef.current[0] ??
+      (selectedFriendId ? latestFriendsRef.current.find((f) => f.id === selectedFriendId) : null) ??
+      null;
+    if (partner?.isRealFriend && syncClientRef.current) {
+      syncClientRef.current.sendReaction(partner.id, {
+        fromUserId: user.id,
+        fromName: user.name,
+        emoji: '💓',
+        combo: 1,
+        kind: 'heartbeat',
+        timestampMs: Date.now(),
+      });
+    }
+  }, [selectedFriendId, user.id, user.name]);
+
+  const handleCreateWishlistPin = useCallback(
+    (payload: { title: string; category: WishlistCategory; note: string; coord: LatLng }) => {
+      const meta = getWishlistCategoryMeta(payload.category);
+      const pin: WishlistPin = {
+        id: `wp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        roomCode: syncConfig.roomCode.trim() || 'local',
+        title: payload.title,
+        category: payload.category,
+        emoji: meta.emoji,
+        note: payload.note,
+        coord: payload.coord,
+        status: 'want',
+        createdBy: user.name,
+        createdAtMs: Date.now(),
+        visitedAtMs: null,
+      };
+      setWishlistPins((prev) => [pin, ...prev]);
+      setPendingWishCoord(null);
+      playPop(5);
+      flyTo(pin.coord, Math.max(15, city.zoom));
+      showToast(`已插下心愿钉：${pin.emoji} ${pin.title}`);
+      syncClientRef.current?.upsertWishlistPin(pin).catch(() => undefined);
+    },
+    [syncConfig.roomCode, user.name, flyTo, city.zoom, showToast],
+  );
+
+  const handleToggleWishlistStatus = useCallback(
+    (pin: WishlistPin) => {
+      const updated = toggleWishlistStatus(pin);
+      setWishlistPins((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      playBump();
+      showToast(
+        updated.status === 'visited'
+          ? `已和另一半打卡「${updated.title}」✅`
+          : `已将「${updated.title}」改回想去`,
+      );
+      syncClientRef.current?.upsertWishlistPin(updated).catch(() => undefined);
+    },
+    [showToast],
+  );
+
+  const handleDeleteWishlistPin = useCallback(
+    (pinId: string) => {
+      setWishlistPins((prev) => prev.filter((p) => p.id !== pinId));
+      showToast('已删除心愿钉');
+      syncClientRef.current?.deleteWishlistPin(pinId).catch(() => undefined);
     },
     [showToast],
   );
@@ -1703,6 +1956,9 @@ export function App() {
         trackPoints={todayTrack}
         replayCoord={replayCoord}
         midpoint={midpointTarget}
+        hangout={activeHangout}
+        wishlistPins={wishlistPins}
+        isPlacingWish={isPlacingWish}
         isSimWalk={isSimWalk}
         pitch3d={pitch3d}
         cameraCommand={cameraCommand}
@@ -1710,6 +1966,12 @@ export function App() {
         onSelectPhoto={(pm) => {
           setActivePhoto(pm);
           flyTo(pm.coord, 16);
+        }}
+        onSelectWishlistPin={(pin) => {
+          setSelectedWishlistPin(pin);
+          setPendingWishCoord(null);
+          setShowWishlistModal(true);
+          flyTo(pin.coord, Math.max(15, city.zoom));
         }}
         onMapClickCoord={handleMapClickCoord}
         getFriendScreenPosRef={getFriendScreenPosRef}
@@ -1732,6 +1994,12 @@ export function App() {
         bgActive={bgEnabled}
         weather={myWeather}
         daysTogether={daysTogether}
+        activeHangout={
+          activeHangout
+            ? { friendName: activeHangout.friendName, startedAtMs: activeHangout.startedAtMs }
+            : null
+        }
+        nowMs={nowMs}
         onOpenProfile={() => setShowProfileModal(true)}
         onOpenPrivacy={() => {
           playFreeze();
@@ -1798,6 +2066,7 @@ export function App() {
           }}
           onBumpTest={handleBumpTest}
           onOpenMidpoint={handleToggleMidpoint}
+          onOpenHeartbeat={() => setShowHeartbeatModal(true)}
           onCyclePrivacyForFriend={handleCyclePrivacyForFriend}
         />
       )}
@@ -1857,6 +2126,12 @@ export function App() {
           setShowBubbleComposer((prev) => !prev);
         }}
         onOpenPhotoMoment={() => setShowPhotoModal(true)}
+        onOpenWishlist={() => {
+          setSelectedWishlistPin(null);
+          setPendingWishCoord(null);
+          setShowWishlistModal(true);
+        }}
+        onOpenHeartbeat={() => setShowHeartbeatModal(true)}
         onOpenTimeline={() => setShowTimelineModal(true)}
         onToggleSimWalk={() => {
           setIsSimWalk((prev) => {
@@ -2018,10 +2293,16 @@ export function App() {
 
       <TimelineModal
         open={showTimelineModal}
+        meName={user.name}
+        partnerName={selectedFriend?.name ?? realFriends[0]?.name ?? friends[0]?.name ?? 'TA'}
         coupleSettings={coupleSettings}
         bumpMemories={bumpMemories}
+        hangoutHistory={hangoutHistory}
         todayTrack={todayTrack}
         photoMoments={photoMoments}
+        visitedCities={visitedCities}
+        dailyStats={dailyStats}
+        wishlistVisitedCount={wishlistPins.filter((p) => p.status === 'visited').length}
         unlockedAchievements={unlockedAchievements}
         onClose={() => setShowTimelineModal(false)}
         onSaveAnniversary={(date) => {
@@ -2043,7 +2324,49 @@ export function App() {
           flyTo(pm.coord, 16);
         }}
         onOpenPhotoComposer={() => setShowPhotoModal(true)}
+        onToast={showToast}
       />
+
+      <WishlistModal
+        open={showWishlistModal}
+        pins={wishlistPins}
+        myCoord={user.coord}
+        initialPin={selectedWishlistPin}
+        pickedCoord={pendingWishCoord}
+        onClose={() => {
+          setShowWishlistModal(false);
+          setSelectedWishlistPin(null);
+          setPendingWishCoord(null);
+        }}
+        onStartPickOnMap={() => {
+          setShowWishlistModal(false);
+          setSelectedWishlistPin(null);
+          setIsPlacingWish(true);
+          showToast('点击地图任意位置插下心愿钉 📌');
+        }}
+        onCreatePin={handleCreateWishlistPin}
+        onToggleStatus={handleToggleWishlistStatus}
+        onDeletePin={handleDeleteWishlistPin}
+        onFlyToPin={(pin) => flyTo(pin.coord, Math.max(15.5, city.zoom))}
+      />
+
+      <HeartbeatOverlay
+        open={showHeartbeatModal}
+        partnerName={selectedFriend?.name ?? realFriends[0]?.name ?? friends[0]?.name ?? null}
+        onSendPulse={handleSendHeartbeatPulse}
+        onClose={() => setShowHeartbeatModal(false)}
+      />
+
+      <IncomingHeartbeatPulse incoming={incomingHeartbeat} />
+
+      {peekBanner && (
+        <div className="pointer-events-none fixed left-0 right-0 top-[70px] z-40 flex justify-center px-4">
+          <div className="zen-pop-in glass-pill flex items-center gap-1.5 rounded-full border-indigo-300/45 bg-indigo-950/85 px-3.5 py-1.5 text-xs font-extrabold text-indigo-100 shadow-xl">
+            <span className="zen-eye-blink">👀</span>
+            <span>{peekBanner.fromName} 正在看你在哪</span>
+          </div>
+        </div>
+      )}
 
       <AchievementBanner
         achievement={activeAchievementToast}

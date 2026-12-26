@@ -37,6 +37,7 @@ interface FriendSheetProps {
   onOpenChat: (friend: Friend) => void;
   onBumpTest: (friend: Friend) => void;
   onOpenMidpoint: (friend: Friend) => void;
+  onOpenHeartbeat: (friend: Friend) => void;
   onCyclePrivacyForFriend: (friendId: string) => void;
 }
 
@@ -57,6 +58,7 @@ export const FriendSheet: React.FC<FriendSheetProps> = ({
   onOpenChat,
   onBumpTest,
   onOpenMidpoint,
+  onOpenHeartbeat,
   onCyclePrivacyForFriend,
 }) => {
   const holdTimerRef = useRef<number | null>(null);
@@ -321,18 +323,28 @@ export const FriendSheet: React.FC<FriendSheetProps> = ({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => onOpenMidpoint(friend)}
-          className={`mt-2 flex w-full items-center justify-center gap-1.5 rounded-2xl border py-2 text-[11px] font-bold transition active:scale-[0.99] ${
-            isMidpointActive
-              ? 'border-pink-400 bg-gradient-to-r from-pink-500/35 to-indigo-500/35 text-white'
-              : 'border-white/15 bg-white/5 text-pink-100 hover:bg-white/15'
-          }`}
-        >
-          <MapPin className="h-3.5 w-3.5 text-pink-300" />
-          <span>{isMidpointActive ? '已标出约会中点（点击关闭）' : '📍 约会中点 · 双方公平见面'}</span>
-        </button>
+        <div className="mt-2 grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => onOpenMidpoint(friend)}
+            className={`flex items-center justify-center gap-1 rounded-2xl border py-2 text-[11px] font-bold transition active:scale-[0.99] ${
+              isMidpointActive
+                ? 'border-pink-400 bg-gradient-to-r from-pink-500/35 to-indigo-500/35 text-white'
+                : 'border-white/15 bg-white/5 text-pink-100 hover:bg-white/15'
+            }`}
+          >
+            <MapPin className="h-3.5 w-3.5 text-pink-300" />
+            <span>{isMidpointActive ? '已标中点' : '📍 约会中点'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenHeartbeat(friend)}
+            className="flex items-center justify-center gap-1 rounded-2xl border border-rose-400/35 bg-rose-500/20 py-2 text-[11px] font-bold text-rose-100 transition hover:bg-rose-500/35 active:scale-[0.99]"
+          >
+            <span>💓 传心跳</span>
+          </button>
+        </div>
       </div>
     </div>
   );

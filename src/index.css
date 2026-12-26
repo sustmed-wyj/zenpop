@@ -453,3 +453,111 @@
   white-space: nowrap;
   box-shadow: 0 8px 22px rgba(236, 72, 153, 0.48);
 }
+
+/* Hangout Mode flame ring & badge (inner wrapper only; outer .maplibregl-marker stays bare!) */
+@keyframes zen-flame-flicker {
+  0%, 100% {
+    transform: translate(-50%, -50%) scale(0.95);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.25);
+    opacity: 0.95;
+  }
+}
+
+.zen-flame-pin {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+
+.zen-flame-aura {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 78px;
+  height: 78px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(251, 146, 60, 0.65) 0%, rgba(244, 63, 94, 0.45) 45%, rgba(244, 63, 94, 0) 72%);
+  animation: zen-flame-flicker 1.35s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.zen-flame-badge {
+  position: relative;
+  z-index: 2;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #f97316, #f43f5e);
+  border: 2px solid #fef08a;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 900;
+  white-space: nowrap;
+  box-shadow: 0 8px 24px rgba(249, 115, 22, 0.58);
+}
+
+/* Couple wishlist map pin (inner wrapper only) */
+.zen-wish-pin {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: pointer;
+  transform-origin: center bottom;
+  transition: transform 0.2s cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+
+.zen-wish-pin:hover {
+  transform: scale(1.1);
+}
+
+.zen-wish-badge {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 8px;
+  border-radius: 9999px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 2px solid #ec4899;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.42);
+}
+
+.zen-wish-badge.visited {
+  border-color: #10b981;
+  background: rgba(6, 78, 59, 0.92);
+}
+
+/* Heartbeat expanding ripple */
+@keyframes zen-heart-ripple {
+  0% {
+    transform: scale(0.72);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+}
+
+.zen-heart-ripple {
+  animation: zen-heart-ripple 1.05s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Peek banner gentle blinking eye */
+@keyframes zen-eye-blink {
+  0%, 42%, 48%, 100% { transform: scaleY(1); }
+  45% { transform: scaleY(0.15); }
+}
+
+.zen-eye-blink {
+  display: inline-block;
+  animation: zen-eye-blink 2.4s ease-in-out infinite;
+}

@@ -112,3 +112,28 @@ export function playFreeze(): void {
     osc.stop(start + 0.26);
   });
 }
+
+/** Soft double low-frequency thump ("lub-dub") for real-time heartbeat sync. */
+export function playHeartbeat(): void {
+  const ctx = getCtx();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  [
+    { offset: 0, peak: 0.22, freqStart: 92, freqEnd: 46, dur: 0.16 },
+    { offset: 0.19, peak: 0.15, freqStart: 80, freqEnd: 42, dur: 0.14 },
+  ].forEach(({ offset, peak, freqStart, freqEnd, dur }) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    const start = now + offset;
+    osc.frequency.setValueAtTime(freqStart, start);
+    osc.frequency.exponentialRampToValueAtTime(freqEnd, start + dur);
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.exponentialRampToValueAtTime(peak, start + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + dur + 0.02);
+  });
+}

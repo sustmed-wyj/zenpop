@@ -10,6 +10,9 @@ import {
 } from '../coordTransform';
 import { detectGeofenceTransitions } from '../geofence';
 import { SECRET_ACHIEVEMENTS, unlockAchievementIfNew } from '../achievements';
+import { findHangoutCandidate } from '../hangout';
+import { toggleWishlistStatus } from '../wishlist';
+import { matchChineseCity, mergeVisitedCity } from '../cities';
 import { DEFAULT_PRIVACY_SETTINGS, resolveVisibleLocation } from '../privacy';
 import { buildInviteUrl, decodeInviteCode, encodeInviteCode } from '../invite';
 import { buildIosShortcutGuide } from '../iosShortcut';
@@ -419,5 +422,89 @@ describe('midpoint, geofence & hidden secret achievements', () => {
 
     const r3 = unlockAchievementIfNew(r1.next, 'does_not_exist', 99999);
     expect(r3.newlyUnlocked).toBeNull();
+  });
+});
+
+describe('hangout, wishlist & visited cities', () => {
+  it('applies 80m enter / 120m exit hysteresis and skips blurred peers', () => {
+    const me = { lat: 31.2304, lng: 121.4737 };
+    const mkPeer = (lat: number, privacyMode: 'precise' | 'blurred' | 'frozen' = 'precise') => ({
+      id: 'p1',
+      name: 'vvJiing',
+      emoji: '🥰',
+      colorFrom: '#ec4899',
+      colorTo: '#8b5cf6',
+      coord: { lat, lng: 121.4737 },
+      speedKmh: 0,
+      heading: 0,
+      battery: null,
+      isCharging: false,
+      placeName: '',
+      placeEmoji: '',
+      stayStartMs: 0,
+      isMoving: false,
+      statusBubble: '',
+      statusBubbleExpiresAt: 0,
+      lastUpdatedMs: 1000,
+      waypoints: [],
+      waypointIndex: 0,
+      waypointProgress: 0,
+      baseSpeedKmh: 0,
+      activityType: 'stay' as const,
+      unreadCount: 0,
+      isRealFriend: true,
+      isOnline: true,
+      privacyMode,
+    });
+
+    // ~55m -> enters hangout
+    expect(findHangoutCandidate(me, [mkPeer(31.2309)], null)?.friend.id).toBe('p1');
+    // ~100m -> does not enter, but stays if already active
+    expect(findHangoutCandidate(me, [mkPeer(31.2313)], null)).toBeNull();
+    expect(findHangoutCandidate(me, [mkPeer(31.2313)], 'p1')?.friend.id).toBe('p1');
+    // ~165m -> exits even when active
+    expect(findHangoutCandidate(me, [mkPeer(31.2319)], 'p1')).toBeNull();
+    // blurred -> ignored
+    expect(findHangoutCandidate(me, [mkPeer(31.2305, 'blurred')], null)).toBeNull();
+  });
+
+  it('toggles wishlist pin status between want and visited', () => {
+    const pin = {
+      id: 'w1',
+      roomCode: 'love520',
+      title: '街角糖水铺',
+      category: 'food' as const,
+      emoji: '🍜',
+      note: '双皮奶',
+      coord: { lat: 31.23, lng: 121.47 },
+      status: 'want' as const,
+      createdBy: 'wonggin',
+      createdAtMs: 100,
+      visitedAtMs: null,
+    };
+    const visited = toggleWishlistStatus(pin, 5000);
+    expect(visited.status).toBe('visited');
+    expect(visited.visitedAtMs).toBe(5000);
+    const back = toggleWishlistStatus(visited, 9000);
+    expect(back.status).toBe('want');
+    expect(back.visitedAtMs).toBeNull();
+  });
+
+  it('matches major Chinese cities and merges solo/shared visited state', () => {
+    expect(matchChineseCity({ lat: 31.2304, lng: 121.4737 })?.name).toBe('上海');
+    expect(matchChineseCity({ lat: 35.6762, lng: 139.6503 })).toBeNull();
+
+    const r1 = mergeVisitedCity([], { lat: 31.2304, lng: 121.4737 }, 'me', 1000);
+    expect(r1.changed).toBe(true);
+    expect(r1.next[0].visitedByMe).toBe(true);
+    expect(r1.next[0].visitedByPartner).toBe(false);
+
+    const r2 = mergeVisitedCity(r1.next, { lat: 31.235, lng: 121.48 }, 'partner', 2000);
+    expect(r2.changed).toBe(true);
+    expect(r2.next[0].visitedByMe).toBe(true);
+    expect(r2.next[0].visitedByPartner).toBe(true);
+
+    const r3 = mergeVisitedCity(r2.next, { lat: 31.235, lng: 121.48 }, 'me', 3000);
+    expect(r3.changed).toBe(false);
   });
 });

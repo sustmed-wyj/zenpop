@@ -165,7 +165,7 @@ export interface IncomingReaction {
   fromName: string;
   emoji: string;
   combo: number;
-  kind: 'emoji' | 'poke' | 'bump' | 'shake_miss';
+  kind: 'emoji' | 'poke' | 'bump' | 'shake_miss' | 'peek' | 'heartbeat';
   timestampMs: number;
 }
 
@@ -275,4 +275,41 @@ export interface MidpointTarget {
   coord: LatLng;
   myDistM: number;
   friendDistM: number;
+}
+
+export interface HangoutSession {
+  id: string;
+  friendId: string;
+  friendName: string;
+  friendEmoji: string;
+  startedAtMs: number;
+  endedAtMs: number | null;
+  coord: LatLng;
+  placeName: string;
+}
+
+export type WishlistCategory = 'food' | 'date' | 'park' | 'movie' | 'travel';
+
+export interface WishlistPin {
+  id: string;
+  roomCode: string;
+  title: string;
+  category: WishlistCategory;
+  emoji: string;
+  note: string;
+  coord: LatLng;
+  status: 'want' | 'visited';
+  createdBy: string;
+  createdAtMs: number;
+  visitedAtMs?: number | null;
+}
+
+export interface VisitedCityRecord {
+  cityId: string;
+  cityName: string;
+  province: string;
+  emoji: string;
+  visitedByMe: boolean;
+  visitedByPartner: boolean;
+  firstVisitedAtMs: number;
 }

@@ -3,9 +3,11 @@ import {
   Camera,
   Footprints,
   Heart,
+  HeartHandshake,
   LocateFixed,
   MessageCircleHeart,
   Sparkles,
+  Star,
 } from 'lucide-react';
 import type { Friend } from '../types';
 
@@ -19,6 +21,8 @@ interface BottomDockProps {
   onToggleSimWalk: () => void;
   onToggleBubble: () => void;
   onOpenPhotoMoment: () => void;
+  onOpenWishlist: () => void;
+  onOpenHeartbeat: () => void;
   onOpenTimeline: () => void;
   onTriggerDemoBump: () => void;
 }
@@ -33,6 +37,8 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   onToggleSimWalk,
   onToggleBubble,
   onOpenPhotoMoment,
+  onOpenWishlist,
+  onOpenHeartbeat,
   onOpenTimeline,
   onTriggerDemoBump,
 }) => {
@@ -54,6 +60,22 @@ export const BottomDock: React.FC<BottomDockProps> = ({
         >
           <Camera className="h-3.5 w-3.5 text-pink-300" />
           <span>po图</span>
+        </button>
+
+        <button
+          onClick={onOpenWishlist}
+          className="glass-pill flex shrink-0 items-center gap-1 rounded-full border-amber-400/40 bg-amber-500/20 px-3 py-2 text-xs font-bold text-amber-50 transition hover:scale-105 active:scale-95"
+        >
+          <Star className="h-3.5 w-3.5 text-amber-300" />
+          <span>心愿</span>
+        </button>
+
+        <button
+          onClick={onOpenHeartbeat}
+          className="glass-pill flex shrink-0 items-center gap-1 rounded-full border-rose-400/45 bg-rose-500/20 px-3 py-2 text-xs font-bold text-rose-50 transition hover:scale-105 active:scale-95"
+        >
+          <HeartHandshake className="h-3.5 w-3.5 text-rose-300" />
+          <span>心跳</span>
         </button>
 
         <button

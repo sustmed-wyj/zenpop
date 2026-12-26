@@ -22,7 +22,7 @@ import type {
   WeatherInfo,
 } from '../types';
 import { PRIVACY_MODE_META } from '../utils/privacy';
-import { formatSpeedLabel } from '../utils/coordTransform';
+import { formatDuration, formatSpeedLabel } from '../utils/coordTransform';
 
 interface TopHudProps {
   city: CityPreset;
@@ -39,6 +39,8 @@ interface TopHudProps {
   bgActive: boolean;
   weather: WeatherInfo | null;
   daysTogether: number | null;
+  activeHangout?: { friendName: string; startedAtMs: number } | null;
+  nowMs?: number;
   onOpenProfile: () => void;
   onOpenPrivacy: () => void;
   onToggleFog: () => void;
@@ -72,6 +74,8 @@ export const TopHud: React.FC<TopHudProps> = ({
   bgActive,
   weather,
   daysTogether,
+  activeHangout,
+  nowMs,
   onOpenProfile,
   onOpenPrivacy,
   onToggleFog,
@@ -180,6 +184,15 @@ export const TopHud: React.FC<TopHudProps> = ({
               <span>💕</span>
               <span>第 {daysTogether} 天</span>
             </button>
+          )}
+          {activeHangout && (
+            <div className="glass-pill flex items-center gap-1 rounded-full border-orange-400/70 bg-gradient-to-r from-orange-500/35 to-rose-500/35 px-2.5 py-1 text-[11px] font-black text-amber-100 shadow-lg">
+              <span>🔥</span>
+              <span>
+                与 {activeHangout.friendName} 同框{' '}
+                {formatDuration((nowMs ?? Date.now()) - activeHangout.startedAtMs)}
+              </span>
+            </div>
           )}
           {syncConfig.enabled && syncConfig.transport !== 'off' && syncConfig.roomCode.trim() && (
             <button

@@ -3,6 +3,7 @@ import maplibregl, { type StyleSpecification } from 'maplibre-gl';
 import type {
   FogCell,
   Friend,
+  HangoutSession,
   LatLng,
   MapStyleId,
   MidpointTarget,
@@ -11,6 +12,7 @@ import type {
   PrivacySettings,
   TrackPoint,
   UserState,
+  WishlistPin,
 } from '../types';
 import {
   distanceMeters,
@@ -36,11 +38,15 @@ interface ZenMapProps {
   trackPoints: TrackPoint[];
   replayCoord: LatLng | null;
   midpoint: MidpointTarget | null;
+  hangout: HangoutSession | null;
+  wishlistPins: WishlistPin[];
+  isPlacingWish: boolean;
   isSimWalk: boolean;
   pitch3d: boolean;
   cameraCommand: { seq: number; coord: LatLng; zoom?: number; pitch?: number } | null;
   onSelectFriend: (friendId: string | null) => void;
   onSelectPhoto: (moment: PhotoMoment) => void;
+  onSelectWishlistPin: (pin: WishlistPin) => void;
   onMapClickCoord: (wgsCoord: LatLng) => void;
   onMapReady?: () => void;
   onTileFallback?: () => void;
@@ -387,11 +393,15 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   trackPoints,
   replayCoord,
   midpoint,
+  hangout,
+  wishlistPins,
+  isPlacingWish,
   isSimWalk,
   pitch3d,
   cameraCommand,
   onSelectFriend,
   onSelectPhoto,
+  onSelectWishlistPin,
   onMapClickCoord,
   onMapReady,
   getFriendScreenPosRef,
@@ -401,11 +411,13 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   const fogCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const friendMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
   const photoMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
+  const wishlistMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
   const meMarkerRef = useRef<maplibregl.Marker | null>(null);
   const ghostMarkerRef = useRef<maplibregl.Marker | null>(null);
   const distBadgeMarkerRef = useRef<maplibregl.Marker | null>(null);
   const replayMarkerRef = useRef<maplibregl.Marker | null>(null);
   const midpointMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const hangoutMarkerRef = useRef<maplibregl.Marker | null>(null);
   const pingMarkersRef = useRef<Map<number, maplibregl.Marker>>(new Map());
   const currentStyleRef = useRef<MapStyleId>(mapStyle);
 
@@ -420,9 +432,11 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     trackPoints,
     replayCoord,
     midpoint,
+    isPlacingWish,
     isSimWalk,
     onSelectFriend,
     onSelectPhoto,
+    onSelectWishlistPin,
     onMapClickCoord,
   });
   latestRef.current = {
@@ -436,9 +450,11 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     trackPoints,
     replayCoord,
     midpoint,
+    isPlacingWish,
     isSimWalk,
     onSelectFriend,
     onSelectPhoto,
+    onSelectWishlistPin,
     onMapClickCoord,
   };
 
@@ -795,7 +811,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     map.on('click', (e) => {
       const target = e.originalEvent.target as HTMLElement | null;
       if (target && target.closest('.maplibregl-marker')) return;
-      if (latestRef.current.isSimWalk) {
+      if (latestRef.current.isSimWalk || latestRef.current.isPlacingWish) {
         const wgs = fromMapCoord({ lat: e.lngLat.lat, lng: e.lngLat.lng }, latestRef.current.mapStyle);
         latestRef.current.onMapClickCoord(wgs);
       } else {
@@ -808,6 +824,8 @@ export const ZenMap: React.FC<ZenMapProps> = ({
       friendMarkersRef.current.clear();
       photoMarkersRef.current.forEach((m) => m.remove());
       photoMarkersRef.current.clear();
+      wishlistMarkersRef.current.forEach((m) => m.remove());
+      wishlistMarkersRef.current.clear();
       pingMarkersRef.current.forEach((m) => m.remove());
       pingMarkersRef.current.clear();
       meMarkerRef.current?.remove();
@@ -820,6 +838,8 @@ export const ZenMap: React.FC<ZenMapProps> = ({
       replayMarkerRef.current = null;
       midpointMarkerRef.current?.remove();
       midpointMarkerRef.current = null;
+      hangoutMarkerRef.current?.remove();
+      hangoutMarkerRef.current = null;
       fogCanvas.remove();
       map.remove();
       mapRef.current = null;
@@ -1134,6 +1154,86 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [midpoint, user.coord, friends, mapStyle]);
 
+  // Render Hangout Mode flame pin when together (< 80m enter / 120m exit)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (hangout) {
+      const p = toMapCoord(hangout.coord, mapStyle);
+      if (!hangoutMarkerRef.current) {
+        const el = document.createElement('div');
+        el.className = 'zen-marker-root';
+        el.innerHTML = `
+          <div class="zen-flame-pin">
+            <div class="zen-flame-aura"></div>
+            <div class="zen-flame-badge">🔥 同框中</div>
+          </div>
+        `;
+        hangoutMarkerRef.current = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+          .setLngLat([p.lng, p.lat])
+          .addTo(map);
+      } else {
+        hangoutMarkerRef.current.setLngLat([p.lng, p.lat]);
+      }
+    } else if (hangoutMarkerRef.current) {
+      hangoutMarkerRef.current.remove();
+      hangoutMarkerRef.current = null;
+    }
+  }, [hangout, mapStyle]);
+
+  // Render Couple Wishlist pins (bare outer marker root!)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const liveIds = new Set(wishlistPins.map((wp) => wp.id));
+    wishlistMarkersRef.current.forEach((m, id) => {
+      if (!liveIds.has(id)) {
+        m.remove();
+        wishlistMarkersRef.current.delete(id);
+      }
+    });
+
+    wishlistPins.forEach((wp) => {
+      const p = toMapCoord(wp.coord, mapStyle);
+      const badgeHtml = `
+        <div class="zen-wish-pin">
+          <div class="zen-wish-badge ${wp.status === 'visited' ? 'visited' : ''}">
+            <span>${escapeHtml(wp.emoji)}</span>
+            <span>${escapeHtml(wp.title.slice(0, 8))}</span>
+            ${wp.status === 'visited' ? '<span>✅</span>' : ''}
+          </div>
+          <div class="zen-marker-pointer" style="border-top-color:${wp.status === 'visited' ? '#10b981' : '#ec4899'};"></div>
+          <div class="zen-ground-dot" style="background:${wp.status === 'visited' ? '#10b981' : '#ec4899'};"></div>
+        </div>
+      `;
+      const existing = wishlistMarkersRef.current.get(wp.id);
+      if (existing) {
+        existing.setLngLat([p.lng, p.lat]);
+        const el = existing.getElement() as HTMLDivElement;
+        const key = `${wp.emoji}|${wp.title}|${wp.status}`;
+        if (el.dataset.wishKey !== key) {
+          el.dataset.wishKey = key;
+          el.innerHTML = badgeHtml;
+        }
+        return;
+      }
+      const el = document.createElement('div');
+      el.className = 'zen-marker-root';
+      el.dataset.wishKey = `${wp.emoji}|${wp.title}|${wp.status}`;
+      el.innerHTML = badgeHtml;
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const latest = wishlistPins.find((x) => x.id === wp.id) ?? wp;
+        latestRef.current.onSelectWishlistPin(latest);
+      });
+      const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+        .setLngLat([p.lng, p.lat])
+        .addTo(map);
+      wishlistMarkersRef.current.set(wp.id, marker);
+    });
+  }, [wishlistPins, mapStyle]);
+
   const wrapperClass =
     mapStyle === 'amap-dark'
       ? 'zen-map-dark'
@@ -1145,13 +1245,17 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     <div className={`relative h-full w-full ${wrapperClass}`}>
       <div
         ref={containerRef}
-        className={`h-full w-full ${isSimWalk ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}`}
+        className={`h-full w-full ${isSimWalk || isPlacingWish ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}`}
       />
-      {isSimWalk && (
+      {isPlacingWish ? (
+        <div className="pointer-events-none fixed left-1/2 top-[98px] z-20 -translate-x-1/2 rounded-full border border-amber-400/60 bg-slate-950/85 px-3.5 py-1.5 text-[11px] font-bold text-amber-100 shadow-lg backdrop-blur-md">
+          点击地图任意位置，插下一颗心愿钉 📌
+        </div>
+      ) : isSimWalk ? (
         <div className="pointer-events-none fixed left-1/2 top-[98px] z-20 -translate-x-1/2 rounded-full border border-sky-400/50 bg-slate-950/80 px-3 py-1 text-[11px] font-bold text-sky-200 shadow-lg backdrop-blur-md">
           点击地图任意位置，模拟漫步过去并擦开迷雾
         </div>
-      )}
+      ) : null}
     </div>
   );
 };

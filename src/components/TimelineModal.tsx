@@ -3,9 +3,12 @@ import { CalendarHeart, Camera, Footprints, Heart, MapPin, Play, X } from 'lucid
 import type {
   BumpMemory,
   CoupleSettings,
+  DailyInteractionStats,
+  HangoutSession,
   PhotoMoment,
   TrackPoint,
   UnlockedAchievement,
+  VisitedCityRecord,
 } from '../types';
 import { formatDistance } from '../utils/coordTransform';
 import {
@@ -14,35 +17,51 @@ import {
   totalTrackDistanceMeters,
 } from '../utils/couple';
 import { SECRET_ACHIEVEMENTS } from '../utils/achievements';
+import { CHINA_CITIES } from '../utils/cities';
+import { WeeklyRecapPanel } from './WeeklyRecapPanel';
 
 interface TimelineModalProps {
   open: boolean;
+  meName: string;
+  partnerName: string;
   coupleSettings: CoupleSettings;
   bumpMemories: BumpMemory[];
+  hangoutHistory: HangoutSession[];
   todayTrack: TrackPoint[];
   photoMoments: PhotoMoment[];
+  visitedCities: VisitedCityRecord[];
+  dailyStats: DailyInteractionStats;
+  wishlistVisitedCount: number;
   unlockedAchievements: UnlockedAchievement[];
   onClose: () => void;
   onSaveAnniversary: (date: string | null) => void;
   onStartPlayback: () => void;
   onOpenPhoto: (moment: PhotoMoment) => void;
   onOpenPhotoComposer: () => void;
+  onToast: (msg: string) => void;
 }
 
-type TabId = 'memories' | 'track' | 'photos' | 'eggs';
+type TabId = 'memories' | 'track' | 'photos' | 'cities' | 'recap' | 'eggs';
 
 export const TimelineModal: React.FC<TimelineModalProps> = ({
   open,
+  meName,
+  partnerName,
   coupleSettings,
   bumpMemories,
+  hangoutHistory,
   todayTrack,
   photoMoments,
+  visitedCities,
+  dailyStats,
+  wishlistVisitedCount,
   unlockedAchievements,
   onClose,
   onSaveAnniversary,
   onStartPlayback,
   onOpenPhoto,
   onOpenPhotoComposer,
+  onToast,
 }) => {
   const [tab, setTab] = useState<TabId>('memories');
 
@@ -67,20 +86,22 @@ export const TimelineModal: React.FC<TimelineModalProps> = ({
           </button>
         </div>
 
-        {/* Tabs */}
-        <div className="mt-4 grid grid-cols-4 gap-1 rounded-2xl bg-slate-950/60 p-1">
+        {/* Scrollable 6-Tab Row */}
+        <div className="mt-4 flex gap-1 overflow-x-auto rounded-2xl bg-slate-950/60 p-1 no-scrollbar">
           {(
             [
-              { id: 'memories', label: '💕 回忆录' },
+              { id: 'memories', label: '💕 回忆' },
               { id: 'track', label: '👣 轨迹' },
-              { id: 'photos', label: `📷 照片` },
+              { id: 'photos', label: '📷 照片' },
+              { id: 'cities', label: '🗺️ 城市' },
+              { id: 'recap', label: '🖼️ 周报' },
               { id: 'eggs', label: '🏆 彩蛋' },
             ] as Array<{ id: TabId; label: string }>
           ).map((t) => (
             <button
               key={t.id}
               onClick={() => setTab(t.id)}
-              className={`rounded-xl py-2 text-[10px] font-bold transition ${
+              className={`shrink-0 rounded-xl px-2.5 py-2 text-[11px] font-bold transition ${
                 tab === t.id
                   ? 'bg-gradient-to-r from-pink-500 to-indigo-500 text-white shadow'
                   : 'text-slate-300 hover:bg-white/10'
@@ -267,7 +288,106 @@ export const TimelineModal: React.FC<TimelineModalProps> = ({
           </div>
         )}
 
-        {/* Tab 4: 100% Hidden Secret Achievements */}
+        {/* Tab 4: Visited Cities Atlas */}
+        {tab === 'cities' && (
+          <div className="mt-4 space-y-3">
+            {(() => {
+              const visitedMap = new Map(visitedCities.map((c) => [c.cityId, c]));
+              const litCount = visitedCities.length;
+              const sharedCount = visitedCities.filter(
+                (c) => c.visitedByMe && c.visitedByPartner,
+              ).length;
+              const pct = Math.round((litCount / CHINA_CITIES.length) * 100);
+              return (
+                <>
+                  <div className="rounded-2xl border border-indigo-400/30 bg-gradient-to-r from-indigo-500/20 via-purple-500/15 to-pink-500/20 p-3">
+                    <div className="flex items-center justify-between text-xs font-black text-indigo-100">
+                      <span>🗺️ 跨城点亮图鉴</span>
+                      <span>
+                        已点亮 {litCount} / {CHINA_CITIES.length} 个城市
+                      </span>
+                    </div>
+                    <div className="mt-1 text-[10px] text-pink-200">
+                      💕 共同去过 {sharedCount} 座城市
+                    </div>
+                    <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-950/60">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-indigo-400 via-purple-400 to-pink-400 transition-all duration-500"
+                        style={{ width: `${Math.max(pct, litCount > 0 ? 4 : 0)}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  {visitedCities.length > 0 && (
+                    <div className="grid grid-cols-2 gap-2">
+                      {visitedCities.map((vc) => {
+                        const shared = vc.visitedByMe && vc.visitedByPartner;
+                        return (
+                          <div
+                            key={vc.cityId}
+                            className={`rounded-2xl border p-2.5 ${
+                              shared
+                                ? 'border-pink-400/60 bg-gradient-to-br from-pink-500/25 to-indigo-500/25'
+                                : 'border-indigo-400/35 bg-white/8'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="text-sm font-black text-white">
+                                {vc.emoji} {vc.cityName}
+                              </span>
+                              {shared && (
+                                <span className="rounded-full bg-pink-500/40 px-1.5 py-0.5 text-[9px] font-bold text-pink-100">
+                                  💕 共同
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-0.5 text-[10px] text-slate-300">
+                              {vc.province} ·{' '}
+                              {shared ? '💕 共同去过' : vc.visitedByMe ? '我去过' : 'TA 去过'}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {CHINA_CITIES.filter((c) => !visitedMap.has(c.id)).map((c) => (
+                      <span
+                        key={c.id}
+                        className="rounded-full border border-white/10 bg-slate-950/45 px-2.5 py-1 text-[10px] font-semibold text-slate-500"
+                      >
+                        {c.name}
+                      </span>
+                    ))}
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        )}
+
+        {/* Tab 5: Weekly Recap Poster */}
+        {tab === 'recap' && (
+          <WeeklyRecapPanel
+            meName={meName}
+            partnerName={partnerName}
+            daysTogether={daysTogether}
+            trackDistanceMeters={trackDistM}
+            bumpsCount={bumpMemories.length}
+            hangoutsCount={hangoutHistory.length}
+            dailyStats={dailyStats}
+            citiesCount={visitedCities.length}
+            sharedCitiesCount={
+              visitedCities.filter((c) => c.visitedByMe && c.visitedByPartner).length
+            }
+            photosCount={photoMoments.length}
+            wishlistVisitedCount={wishlistVisitedCount}
+            onToast={onToast}
+          />
+        )}
+
+        {/* Tab 6: 100% Hidden Secret Achievements */}
         {tab === 'eggs' && (
           <div className="mt-4 space-y-3">
             {(() => {

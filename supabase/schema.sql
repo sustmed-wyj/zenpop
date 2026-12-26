@@ -132,3 +132,31 @@ create policy "allow room read write messages"
 drop policy if exists "allow room read write photos" on public.photo_moments;
 create policy "allow room read write photos"
   on public.photo_moments for all using (true) with check (true);
+
+-- 可选：情侣地图心愿清单表（不建也能通过 Realtime Broadcast 实时同步，建表后支持离线历史拉取）
+create table if not exists public.couple_wishlist (
+  id text primary key,
+  room_code text not null,
+  title text not null,
+  category text not null default 'food',
+  emoji text not null default '🍜',
+  note text not null default '',
+  lat double precision not null,
+  lng double precision not null,
+  status text not null default 'want',
+  created_by text not null,
+  created_at timestamptz not null default now(),
+  visited_at timestamptz
+);
+
+do $$
+begin
+  alter publication supabase_realtime add table public.couple_wishlist;
+exception when duplicate_object then null;
+end $$;
+
+alter table public.couple_wishlist enable row level security;
+
+drop policy if exists "allow room read write wishlist" on public.couple_wishlist;
+create policy "allow room read write wishlist"
+  on public.couple_wishlist for all using (true) with check (true);

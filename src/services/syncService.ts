@@ -10,6 +10,8 @@ import type {
   PrivacySettings,
   SyncConfig,
   UserState,
+  WishlistCategory,
+  WishlistPin,
 } from '../types';
 import { resolveVisibleLocation } from '../utils/privacy';
 
@@ -256,6 +258,9 @@ export interface RealtimeCallbacks {
   onIncomingPhoto?: (moment: PhotoMoment) => void;
   onPhotoLike?: (photoId: string, fromName: string) => void;
   onHistoryLoaded?: (messages: ChatMessage[], photos: PhotoMoment[]) => void;
+  onWishlistUpsert?: (pin: WishlistPin) => void;
+  onWishlistDelete?: (pinId: string) => void;
+  onWishlistLoaded?: (pins: WishlistPin[]) => void;
   onRequestSelfBroadcast: () => void;
   onStatusChange?: (connected: boolean, detail?: string) => void;
 }
@@ -267,6 +272,8 @@ type LocalRoomMessage =
   | { type: 'chat'; msg: ChatMessage }
   | { type: 'photo'; moment: PhotoMoment }
   | { type: 'photo_like'; photoId: string; fromUserId: string; fromName: string }
+  | { type: 'wishlist_upsert'; pin: WishlistPin; fromUserId: string }
+  | { type: 'wishlist_delete'; pinId: string; fromUserId: string }
   | { type: 'bye'; fromUserId: string };
 
 /**
@@ -323,6 +330,10 @@ export class RealtimeSyncClient {
           this.callbacks.onIncomingPhoto?.(msg.moment);
         } else if (msg.type === 'photo_like' && msg.fromUserId !== this.myUserId) {
           this.callbacks.onPhotoLike?.(msg.photoId, msg.fromName);
+        } else if (msg.type === 'wishlist_upsert' && msg.fromUserId !== this.myUserId) {
+          this.callbacks.onWishlistUpsert?.(msg.pin);
+        } else if (msg.type === 'wishlist_delete' && msg.fromUserId !== this.myUserId) {
+          this.callbacks.onWishlistDelete?.(msg.pinId);
         } else if (msg.type === 'bye' && msg.fromUserId !== this.myUserId) {
           this.peers.delete(msg.fromUserId);
           this.emitPeers();
@@ -407,6 +418,20 @@ export class RealtimeSyncClient {
           const d = payload as { photoId?: string; fromUserId?: string; fromName?: string };
           if (d.photoId && d.fromUserId !== this.myUserId) {
             this.callbacks.onPhotoLike?.(d.photoId, d.fromName || '好友');
+          }
+        })
+        .on('broadcast', { event: 'wishlist_upsert' }, ({ payload }) => {
+          if (this.closed || !payload) return;
+          const d = payload as { pin?: WishlistPin; fromUserId?: string };
+          if (d.pin && d.fromUserId !== this.myUserId) {
+            this.callbacks.onWishlistUpsert?.(d.pin);
+          }
+        })
+        .on('broadcast', { event: 'wishlist_delete' }, ({ payload }) => {
+          if (this.closed || !payload) return;
+          const d = payload as { pinId?: string; fromUserId?: string };
+          if (d.pinId && d.fromUserId !== this.myUserId) {
+            this.callbacks.onWishlistDelete?.(d.pinId);
           }
         })
         .subscribe((status) => {
@@ -562,7 +587,7 @@ export class RealtimeSyncClient {
           })
           .catch(() => undefined);
       }
-      if (this.supabase) {
+      if (this.supabase && reaction.kind !== 'peek' && reaction.kind !== 'heartbeat') {
         await this.supabase
           .from('emoji_reactions')
           .insert({
@@ -638,6 +663,35 @@ export class RealtimeSyncClient {
     }
     if (!this.closed && (msgs.length > 0 || photos.length > 0)) {
       this.callbacks.onHistoryLoaded(msgs, photos);
+    }
+
+    if (this.callbacks.onWishlistLoaded) {
+      try {
+        const { data: wishRows } = await this.supabase
+          .from('couple_wishlist')
+          .select('*')
+          .eq('room_code', room)
+          .order('created_at', { ascending: false })
+          .limit(60);
+        if (!this.closed && Array.isArray(wishRows) && wishRows.length > 0) {
+          const pins: WishlistPin[] = wishRows.map((r) => ({
+            id: String(r.id),
+            roomCode: String(r.room_code),
+            title: String(r.title || ''),
+            category: String(r.category || 'food') as WishlistCategory,
+            emoji: String(r.emoji || '🍜'),
+            note: String(r.note || ''),
+            coord: { lat: Number(r.lat), lng: Number(r.lng) },
+            status: r.status === 'visited' ? 'visited' : 'want',
+            createdBy: String(r.created_by || ''),
+            createdAtMs: Date.parse(r.created_at) || Date.now(),
+            visitedAtMs: r.visited_at ? Date.parse(r.visited_at) : null,
+          }));
+          this.callbacks.onWishlistLoaded(pins);
+        }
+      } catch {
+        // Optional table may not exist yet
+      }
     }
   }
 
@@ -733,6 +787,78 @@ export class RealtimeSyncClient {
           .from('photo_moments')
           .update({ likes: nextLikes })
           .eq('id', photoId)
+          .then(() => undefined, () => undefined);
+      }
+    }
+  }
+
+  async upsertWishlistPin(pin: WishlistPin): Promise<void> {
+    if (this.closed || !this.config.enabled) return;
+    if (this.config.transport === 'local-room' && this.bc) {
+      this.bc.postMessage({
+        type: 'wishlist_upsert',
+        pin,
+        fromUserId: this.myUserId,
+      } satisfies LocalRoomMessage);
+      return;
+    }
+    if (this.config.transport === 'supabase') {
+      if (this.channel) {
+        this.channel
+          .send({
+            type: 'broadcast',
+            event: 'wishlist_upsert',
+            payload: { pin, fromUserId: this.myUserId },
+          })
+          .catch(() => undefined);
+      }
+      if (this.supabase) {
+        await this.supabase
+          .from('couple_wishlist')
+          .upsert({
+            id: pin.id,
+            room_code: pin.roomCode,
+            title: pin.title,
+            category: pin.category,
+            emoji: pin.emoji,
+            note: pin.note,
+            lat: pin.coord.lat,
+            lng: pin.coord.lng,
+            status: pin.status,
+            created_by: pin.createdBy,
+            created_at: new Date(pin.createdAtMs).toISOString(),
+            visited_at: pin.visitedAtMs ? new Date(pin.visitedAtMs).toISOString() : null,
+          })
+          .then(() => undefined, () => undefined);
+      }
+    }
+  }
+
+  async deleteWishlistPin(pinId: string): Promise<void> {
+    if (this.closed || !this.config.enabled) return;
+    if (this.config.transport === 'local-room' && this.bc) {
+      this.bc.postMessage({
+        type: 'wishlist_delete',
+        pinId,
+        fromUserId: this.myUserId,
+      } satisfies LocalRoomMessage);
+      return;
+    }
+    if (this.config.transport === 'supabase') {
+      if (this.channel) {
+        this.channel
+          .send({
+            type: 'broadcast',
+            event: 'wishlist_delete',
+            payload: { pinId, fromUserId: this.myUserId },
+          })
+          .catch(() => undefined);
+      }
+      if (this.supabase) {
+        await this.supabase
+          .from('couple_wishlist')
+          .delete()
+          .eq('id', pinId)
           .then(() => undefined, () => undefined);
       }
     }
