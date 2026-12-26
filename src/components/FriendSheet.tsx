@@ -4,12 +4,13 @@ import {
   BatteryCharging,
   Clock,
   Ghost,
+  MessageCircle,
   Navigation,
   Radio,
   Sparkles,
   X,
 } from 'lucide-react';
-import type { Friend, LatLng, PrivacyMode } from '../types';
+import type { Friend, LatLng, PrivacyMode, WeatherInfo } from '../types';
 import {
   formatDistance,
   formatDuration,
@@ -24,10 +25,13 @@ interface FriendSheetProps {
   distanceMeters: number;
   effectivePrivacyForFriend: PrivacyMode;
   hasCustomOverride: boolean;
+  weather: WeatherInfo | null;
+  unreadChatCount: number;
   nowMs: number;
   onClose: () => void;
   onSendEmoji: (emoji: string, sourceEvent?: { clientX: number; clientY: number }) => void;
   onPoke: (friend: Friend) => void;
+  onOpenChat: (friend: Friend) => void;
   onBumpTest: (friend: Friend) => void;
   onCyclePrivacyForFriend: (friendId: string) => void;
 }
@@ -39,10 +43,13 @@ export const FriendSheet: React.FC<FriendSheetProps> = ({
   distanceMeters,
   effectivePrivacyForFriend,
   hasCustomOverride,
+  weather,
+  unreadChatCount,
   nowMs,
   onClose,
   onSendEmoji,
   onPoke,
+  onOpenChat,
   onBumpTest,
   onCyclePrivacyForFriend,
 }) => {
@@ -158,6 +165,11 @@ export const FriendSheet: React.FC<FriendSheetProps> = ({
                     ? `${speedInfo.emoji} ${speedInfo.label} ${friend.speedKmh.toFixed(0)} km/h`
                     : `已停留 ${formatDuration(nowMs - friend.stayStartMs)}`}
                 </span>
+                {weather && (
+                  <span className="rounded-full bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-bold text-sky-100">
+                    {weather.emoji} {weather.tempC}°C {weather.label}
+                  </span>
+                )}
               </div>
 
               {bubbleActive && (
@@ -250,29 +262,42 @@ export const FriendSheet: React.FC<FriendSheetProps> = ({
         </div>
 
         {/* Action Buttons */}
-        <div className="mt-3 grid grid-cols-3 gap-2">
+        <div className="mt-3 grid grid-cols-4 gap-1.5">
+          <button
+            onClick={() => onOpenChat(friend)}
+            className="relative flex items-center justify-center gap-1 rounded-2xl bg-gradient-to-r from-pink-500 to-rose-500 py-2.5 text-[11px] font-bold text-white shadow-md transition hover:scale-[1.02] active:scale-95"
+          >
+            <MessageCircle className="h-3.5 w-3.5" />
+            <span>微聊</span>
+            {unreadChatCount > 0 && (
+              <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-300 px-1 text-[9px] font-black text-slate-900">
+                {unreadChatCount}
+              </span>
+            )}
+          </button>
+
           <button
             onClick={() => onPoke(friend)}
-            className="flex items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-r from-indigo-500 to-purple-500 py-2.5 text-xs font-bold text-white shadow-md transition hover:scale-[1.02] active:scale-95"
+            className="flex items-center justify-center gap-1 rounded-2xl bg-gradient-to-r from-indigo-500 to-purple-500 py-2.5 text-[11px] font-bold text-white shadow-md transition hover:scale-[1.02] active:scale-95"
           >
-            <Radio className="h-4 w-4" />
-            <span>戳一戳</span>
+            <Radio className="h-3.5 w-3.5" />
+            <span>戳戳</span>
           </button>
 
           <button
             onClick={() => onBumpTest(friend)}
-            className="flex items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-r from-pink-500 to-amber-500 py-2.5 text-xs font-bold text-white shadow-md transition hover:scale-[1.02] active:scale-95"
+            className="flex items-center justify-center gap-1 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 py-2.5 text-[11px] font-bold text-white shadow-md transition hover:scale-[1.02] active:scale-95"
           >
-            <Sparkles className="h-4 w-4" />
-            <span>碰一碰</span>
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>碰碰</span>
           </button>
 
           <button
             onClick={() => openAmapNav(friend.coord, friend.name)}
-            className="flex items-center justify-center gap-1.5 rounded-2xl border border-white/15 bg-white/10 py-2.5 text-xs font-bold text-white transition hover:bg-white/20 active:scale-95"
+            className="flex items-center justify-center gap-1 rounded-2xl border border-white/15 bg-white/10 py-2.5 text-[11px] font-bold text-white transition hover:bg-white/20 active:scale-95"
           >
-            <Navigation className="h-4 w-4 text-sky-300" />
-            <span>高德导航</span>
+            <Navigation className="h-3.5 w-3.5 text-sky-300" />
+            <span>导航</span>
           </button>
         </div>
       </div>

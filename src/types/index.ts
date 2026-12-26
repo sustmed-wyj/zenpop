@@ -171,3 +171,74 @@ export interface BumpEvent {
   distanceMeters: number;
   timestampMs: number;
 }
+
+export interface WeatherInfo {
+  tempC: number;
+  apparentTempC: number;
+  weatherCode: number;
+  label: string;
+  emoji: string;
+  windKmh: number;
+  isDay: boolean;
+  fetchedAtMs: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  roomCode: string;
+  senderId: string;
+  senderName: string;
+  senderEmoji: string;
+  senderAvatarUrl: string | null;
+  text: string;
+  photoUrl?: string | null;
+  createdAtMs: number;
+}
+
+export interface DailyInteractionStats {
+  date: string; // YYYY-MM-DD
+  sentEmojis: number;
+  receivedEmojis: number;
+  sentMessages: number;
+  receivedMessages: number;
+  bumps: number;
+  emojiCounts: Record<string, number>;
+}
+
+export interface TrackPoint {
+  lat: number;
+  lng: number;
+  timestampMs: number;
+  speedKmh: number;
+}
+
+export interface BumpMemory {
+  id: string;
+  friendId: string;
+  friendName: string;
+  friendEmoji: string;
+  friendAvatarUrl: string | null;
+  coord: LatLng;
+  placeName: string;
+  distanceMeters: number;
+  timestampMs: number;
+}
+
+export interface PhotoMoment {
+  id: string;
+  roomCode: string;
+  authorId: string;
+  authorName: string;
+  authorEmoji: string;
+  authorAvatarUrl: string | null;
+  imageUrl: string;
+  caption: string;
+  coord: LatLng;
+  placeName: string;
+  likes: number;
+  createdAtMs: number;
+}
+
+export interface CoupleSettings {
+  anniversaryDate: string | null; // YYYY-MM-DD
+}

@@ -10,28 +10,47 @@ import { FogStatsSheet } from './components/FogStatsSheet';
 import { SettingsModal } from './components/SettingsModal';
 import { ProfileModal } from './components/ProfileModal';
 import { BubbleComposer } from './components/BubbleComposer';
+import { ChatDrawer } from './components/ChatDrawer';
+import { PhotoLightbox, PhotoMomentModal } from './components/PhotoMomentModal';
+import { TimelineModal } from './components/TimelineModal';
+import { TrackPlaybackBar } from './components/TrackPlaybackBar';
 import type {
   BackgroundKeepAliveMode,
   BackgroundStatus,
   BumpEvent,
+  BumpMemory,
+  ChatMessage,
   CityPreset,
+  CoupleSettings,
+  DailyInteractionStats,
   EmojiParticle,
   FogCell,
   Friend,
   IncomingReaction,
   LatLng,
   MapStyleId,
+  PhotoMoment,
   PingWave,
   PrivacyMode,
   PrivacySettings,
   SavedPlace,
   SyncConfig,
+  TrackPoint,
   UserProfile,
   UserState,
+  WeatherInfo,
 } from './types';
 import { bearingDegrees, distanceMeters } from './utils/coordTransform';
 import { DEFAULT_PRIVACY_SETTINGS, getEffectivePrivacyMode } from './utils/privacy';
 import { DEFAULT_PLACE_RADIUS_M, matchSavedPlace, updateStayTracker } from './utils/places';
+import {
+  appendTrackPoint,
+  computeDaysTogether,
+  createEmptyDailyStats,
+  getTodayDateKey,
+  recordDailyInteraction,
+} from './utils/couple';
+import { fetchLiveWeather } from './services/weatherService';
 import { playBump, playFreeze, playPing, playPop, setSoundMuted } from './utils/sound';
 import { decodeInviteCode } from './utils/invite';
 import { addVisitedPoint, computeFogStats, seedStarterFog } from './services/fogOfWar';
@@ -75,6 +94,12 @@ const STORAGE_KEYS = {
   bgEnabled: 'zenpop:bgEnabled',
   bgMode: 'zenpop:bgMode',
   savedPlaces: 'zenpop:savedPlaces',
+  chatMessages: 'zenpop:chatMessages',
+  dailyStats: 'zenpop:dailyStats',
+  todayTrack: 'zenpop:todayTrack',
+  bumpMemories: 'zenpop:bumpMemories',
+  photoMoments: 'zenpop:photoMoments',
+  coupleSettings: 'zenpop:coupleSettings',
 };
 
 function loadTabProfile(): UserProfile | null {
@@ -159,6 +184,26 @@ export function App() {
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showBubbleComposer, setShowBubbleComposer] = useState(false);
+  const [showChatDrawer, setShowChatDrawer] = useState(false);
+  const [showPhotoModal, setShowPhotoModal] = useState(false);
+  const [showTimelineModal, setShowTimelineModal] = useState(false);
+  const [activePhoto, setActivePhoto] = useState<PhotoMoment | null>(null);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [dailyStats, setDailyStats] = useState<DailyInteractionStats>(() => createEmptyDailyStats());
+  const [todayTrack, setTodayTrack] = useState<TrackPoint[]>([]);
+  const [bumpMemories, setBumpMemories] = useState<BumpMemory[]>([]);
+  const [photoMoments, setPhotoMoments] = useState<PhotoMoment[]>([]);
+  const [coupleSettings, setCoupleSettings] = useState<CoupleSettings>({ anniversaryDate: null });
+  const [myWeather, setMyWeather] = useState<WeatherInfo | null>(null);
+  const [friendWeatherMap, setFriendWeatherMap] = useState<Record<string, WeatherInfo>>({});
+
+  const [playbackActive, setPlaybackActive] = useState(false);
+  const [playbackIndex, setPlaybackIndex] = useState(0);
+  const [playbackPlaying, setPlaybackPlaying] = useState(false);
+  const showChatDrawerRef = useRef(false);
+  showChatDrawerRef.current = showChatDrawer;
   const [bumpEvent, setBumpEvent] = useState<BumpEvent | null>(null);
   const [pingWaves, setPingWaves] = useState<PingWave[]>([]);
   const [toast, setToast] = useState<string | null>(null);
@@ -282,6 +327,12 @@ export function App() {
         savedBgEnabled,
         savedBgMode,
         storedPlaces,
+        storedChats,
+        storedStats,
+        storedTrack,
+        storedMemories,
+        storedPhotos,
+        storedCouple,
       ] = await Promise.all([
         loadJson<string | null>(STORAGE_KEYS.cityId, null),
         loadJson<MapStyleId | null>(STORAGE_KEYS.mapStyle, null),
@@ -292,9 +343,23 @@ export function App() {
         loadJson<boolean>(STORAGE_KEYS.bgEnabled, false),
         loadJson<BackgroundKeepAliveMode>(STORAGE_KEYS.bgMode, 'balanced'),
         loadJson<SavedPlace[] | null>(STORAGE_KEYS.savedPlaces, null),
+        loadJson<ChatMessage[] | null>(STORAGE_KEYS.chatMessages, null),
+        loadJson<DailyInteractionStats | null>(STORAGE_KEYS.dailyStats, null),
+        loadJson<{ date: string; points: TrackPoint[] } | null>(STORAGE_KEYS.todayTrack, null),
+        loadJson<BumpMemory[] | null>(STORAGE_KEYS.bumpMemories, null),
+        loadJson<PhotoMoment[] | null>(STORAGE_KEYS.photoMoments, null),
+        loadJson<CoupleSettings | null>(STORAGE_KEYS.coupleSettings, null),
       ]);
       if (!alive) return;
       if (storedPlaces && Array.isArray(storedPlaces)) setSavedPlaces(storedPlaces);
+      if (storedChats && Array.isArray(storedChats)) setChatMessages(storedChats);
+      if (storedStats && storedStats.date === getTodayDateKey()) setDailyStats(storedStats);
+      if (storedTrack && storedTrack.date === getTodayDateKey() && Array.isArray(storedTrack.points)) {
+        setTodayTrack(storedTrack.points);
+      }
+      if (storedMemories && Array.isArray(storedMemories)) setBumpMemories(storedMemories);
+      if (storedPhotos && Array.isArray(storedPhotos)) setPhotoMoments(storedPhotos);
+      if (storedCouple) setCoupleSettings(storedCouple);
 
       if (savedCityId) {
         const found = CITY_PRESETS.find((c) => c.id === savedCityId);
@@ -429,6 +494,81 @@ export function App() {
     saveJson(STORAGE_KEYS.savedPlaces, savedPlaces);
   }, [savedPlaces]);
 
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.chatMessages, chatMessages.slice(-60));
+  }, [chatMessages]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.dailyStats, dailyStats);
+  }, [dailyStats]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.todayTrack, { date: getTodayDateKey(), points: todayTrack });
+  }, [todayTrack]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.bumpMemories, bumpMemories.slice(0, 40));
+  }, [bumpMemories]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.photoMoments, photoMoments.slice(0, 20));
+  }, [photoMoments]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.coupleSettings, coupleSettings);
+  }, [coupleSettings]);
+
+  // Fetch live weather for user's rounded location (cached 15 min)
+  const myLatBucket = user.coord.lat.toFixed(2);
+  const myLngBucket = user.coord.lng.toFixed(2);
+  useEffect(() => {
+    let alive = true;
+    fetchLiveWeather(user.coord).then((w) => {
+      if (alive && w) setMyWeather(w);
+    });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [myLatBucket, myLngBucket]);
+
+  // Fetch live weather when selecting a friend
+  useEffect(() => {
+    if (!selectedFriendId) return;
+    const f = friends.find((x) => x.id === selectedFriendId);
+    if (!f) return;
+    let alive = true;
+    fetchLiveWeather(f.coord).then((w) => {
+      if (alive && w) {
+        setFriendWeatherMap((prev) => ({ ...prev, [f.id]: w }));
+      }
+    });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedFriendId]);
+
+  // Record today's track points as user moves
+  useEffect(() => {
+    setTodayTrack((prev) => appendTrackPoint(prev, user.coord, user.speedKmh, Date.now()));
+  }, [user.coord.lat, user.coord.lng, user.speedKmh]);
+
+  // Track playback animation timer
+  useEffect(() => {
+    if (!playbackActive || !playbackPlaying || todayTrack.length < 2) return;
+    const t = window.setInterval(() => {
+      setPlaybackIndex((idx) => {
+        if (idx >= todayTrack.length - 1) {
+          setPlaybackPlaying(false);
+          return idx;
+        }
+        return idx + 1;
+      });
+    }, 450);
+    return () => window.clearInterval(t);
+  }, [playbackActive, playbackPlaying, todayTrack.length]);
+
   // Periodically refresh real device battery (every 60s) on Android/Chrome
   useEffect(() => {
     const refresh = () => {
@@ -503,6 +643,43 @@ export function App() {
       onPeersChange: (peers) => {
         setRealFriends(peers);
       },
+      onIncomingChat: (msg) => {
+        setChatMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg].slice(-80)));
+        setDailyStats((prev) => recordDailyInteraction(prev, 'receivedMsg'));
+        if (!showChatDrawerRef.current) {
+          setUnreadChatCount((c) => c + 1);
+          playPop(5);
+          showToast(`💬 ${msg.senderName}：${msg.text || '[发来一张照片]'}`);
+        }
+      },
+      onIncomingPhoto: (moment) => {
+        setPhotoMoments((prev) => (prev.some((p) => p.id === moment.id) ? prev : [moment, ...prev].slice(0, 30)));
+        playPop(6);
+        showToast(`📷 ${moment.authorName} 刚在地图上 po 了新照片`);
+      },
+      onPhotoLike: (photoId, fromName) => {
+        setPhotoMoments((prev) =>
+          prev.map((p) => (p.id === photoId ? { ...p, likes: p.likes + 1 } : p)),
+        );
+        setActivePhoto((cur) => (cur && cur.id === photoId ? { ...cur, likes: cur.likes + 1 } : cur));
+        showToast(`❤️ ${fromName} 赞了你的照片`);
+      },
+      onHistoryLoaded: (msgs, photos) => {
+        if (msgs.length > 0) {
+          setChatMessages((prev) => {
+            const map = new Map(prev.map((m) => [m.id, m]));
+            msgs.forEach((m) => map.set(m.id, m));
+            return Array.from(map.values()).sort((a, b) => a.createdAtMs - b.createdAtMs).slice(-80);
+          });
+        }
+        if (photos.length > 0) {
+          setPhotoMoments((prev) => {
+            const map = new Map(prev.map((p) => [p.id, p]));
+            photos.forEach((p) => map.set(p.id, p));
+            return Array.from(map.values()).sort((a, b) => b.createdAtMs - a.createdAtMs).slice(0, 30);
+          });
+        }
+      },
       onIncomingReaction: (reaction: IncomingReaction) => {
         if (reaction.kind === 'poke') {
           playPing();
@@ -540,6 +717,7 @@ export function App() {
         }
 
         // Incoming emoji bomb!
+        setDailyStats((prev) => recordDailyInteraction(prev, 'receivedEmoji', reaction.emoji));
         playPop(reaction.combo);
         triggerHaptic(reaction.combo >= 6 ? 'heavy' : 'light');
         if (reaction.combo >= 8) {
@@ -851,6 +1029,21 @@ export function App() {
       if (dist <= 75 && now - last > 30_000) {
         lastBumpAtRef.current[f.id] = now;
         setBumpEvent({ friend: f, distanceMeters: dist, timestampMs: now });
+        setDailyStats((prev) => recordDailyInteraction(prev, 'bump'));
+        setBumpMemories((prev) => [
+          {
+            id: `bm_${now.toString(36)}`,
+            friendId: f.id,
+            friendName: f.name,
+            friendEmoji: f.emoji,
+            friendAvatarUrl: f.avatarUrl ?? null,
+            coord: user.coord,
+            placeName: user.placeName || city.name,
+            distanceMeters: dist,
+            timestampMs: now,
+          },
+          ...prev,
+        ].slice(0, 40));
         playBump();
         triggerHaptic('success');
         if (f.isRealFriend && syncClientRef.current) {
@@ -910,6 +1103,7 @@ export function App() {
             : { x: window.innerWidth / 2, y: window.innerHeight * 0.55 };
 
         spawnEmojiBurst(emoji, origin, nextCount >= 10 ? 7 : 4);
+        setDailyStats((s) => recordDailyInteraction(s, 'sentEmoji', emoji));
 
         if (selectedFriendId) {
           const target = friends.find((f) => f.id === selectedFriendId);
@@ -983,11 +1177,27 @@ export function App() {
   const handleBumpTest = useCallback(
     (friend: Friend) => {
       const dist = distanceMeters(user.coord, friend.coord);
+      const now = Date.now();
       setBumpEvent({
         friend,
         distanceMeters: Math.min(dist, 28),
-        timestampMs: Date.now(),
+        timestampMs: now,
       });
+      setDailyStats((prev) => recordDailyInteraction(prev, 'bump'));
+      setBumpMemories((prev) => [
+        {
+          id: `bm_${now.toString(36)}`,
+          friendId: friend.id,
+          friendName: friend.name,
+          friendEmoji: friend.emoji,
+          friendAvatarUrl: friend.avatarUrl ?? null,
+          coord: user.coord,
+          placeName: user.placeName || city.name,
+          distanceMeters: Math.min(dist, 28),
+          timestampMs: now,
+        },
+        ...prev,
+      ].slice(0, 40));
       playBump();
       triggerHaptic('success');
       spawnEmojiBurst('🎉', { x: window.innerWidth / 2, y: window.innerHeight * 0.45 }, 14);
@@ -1137,6 +1347,99 @@ export function App() {
     colorTo: user.colorTo,
   };
 
+  const daysTogether = useMemo(
+    () => computeDaysTogether(coupleSettings.anniversaryDate),
+    [coupleSettings.anniversaryDate],
+  );
+
+  const replayCoord: LatLng | null =
+    playbackActive && todayTrack.length >= 2
+      ? {
+          lat: todayTrack[Math.min(playbackIndex, todayTrack.length - 1)].lat,
+          lng: todayTrack[Math.min(playbackIndex, todayTrack.length - 1)].lng,
+        }
+      : null;
+
+  const handleSendChatMessage = useCallback(
+    (text: string) => {
+      const msg: ChatMessage = {
+        id: `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        roomCode: syncConfig.roomCode.trim() || 'local',
+        senderId: user.id,
+        senderName: user.name,
+        senderEmoji: user.emoji,
+        senderAvatarUrl: user.avatarUrl,
+        text,
+        createdAtMs: Date.now(),
+      };
+      setChatMessages((prev) => [...prev, msg].slice(-80));
+      setDailyStats((prev) => recordDailyInteraction(prev, 'sentMsg'));
+      playPop(3);
+      if (syncClientRef.current) {
+        syncClientRef.current.sendChatMessage(msg).catch(() => undefined);
+      }
+    },
+    [syncConfig.roomCode, user],
+  );
+
+  const handlePostPhotoMoment = useCallback(
+    (imageUrl: string, caption: string) => {
+      const now = Date.now();
+      const placeLabel = user.placeName ? `${user.placeEmoji} ${user.placeName}` : city.name;
+      const moment: PhotoMoment = {
+        id: `pm_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        roomCode: syncConfig.roomCode.trim() || 'local',
+        authorId: user.id,
+        authorName: user.name,
+        authorEmoji: user.emoji,
+        authorAvatarUrl: user.avatarUrl,
+        imageUrl,
+        caption,
+        coord: user.coord,
+        placeName: placeLabel,
+        likes: 0,
+        createdAtMs: now,
+      };
+      setPhotoMoments((prev) => [moment, ...prev].slice(0, 30));
+      const chatMsg: ChatMessage = {
+        id: `msg_${now.toString(36)}_p`,
+        roomCode: moment.roomCode,
+        senderId: user.id,
+        senderName: user.name,
+        senderEmoji: user.emoji,
+        senderAvatarUrl: user.avatarUrl,
+        text: caption || 'po 了一张新照片 📷',
+        photoUrl: imageUrl,
+        createdAtMs: now,
+      };
+      setChatMessages((prev) => [...prev, chatMsg].slice(-80));
+      setDailyStats((prev) => recordDailyInteraction(prev, 'sentMsg'));
+      playBump();
+      showToast('照片已钉在地图上并发送给对方 📷✨');
+      if (syncClientRef.current) {
+        syncClientRef.current.publishPhotoMoment(moment).catch(() => undefined);
+        syncClientRef.current.sendChatMessage(chatMsg).catch(() => undefined);
+      }
+    },
+    [syncConfig.roomCode, user, city.name, showToast],
+  );
+
+  const handleLikePhoto = useCallback(
+    (moment: PhotoMoment) => {
+      const nextLikes = moment.likes + 1;
+      setPhotoMoments((prev) =>
+        prev.map((p) => (p.id === moment.id ? { ...p, likes: nextLikes } : p)),
+      );
+      setActivePhoto((cur) => (cur && cur.id === moment.id ? { ...cur, likes: nextLikes } : cur));
+      playPop(8);
+      triggerHaptic('light');
+      if (syncClientRef.current) {
+        syncClientRef.current.likePhotoMoment(moment.id, nextLikes, user.name).catch(() => undefined);
+      }
+    },
+    [user.name],
+  );
+
   return (
     <div className={`relative h-full w-full overflow-hidden bg-slate-950 ${shaking ? 'zen-shake' : ''}`}>
       <ZenMap
@@ -1148,10 +1451,17 @@ export function App() {
         fogEnabled={fogEnabled}
         fogCells={fogCells}
         pingWaves={pingWaves}
+        photoMoments={photoMoments}
+        trackPoints={todayTrack}
+        replayCoord={replayCoord}
         isSimWalk={isSimWalk}
         pitch3d={pitch3d}
         cameraCommand={cameraCommand}
         onSelectFriend={handleSelectFriend}
+        onSelectPhoto={(pm) => {
+          setActivePhoto(pm);
+          flyTo(pm.coord, 16);
+        }}
         onMapClickCoord={handleMapClickCoord}
         getFriendScreenPosRef={getFriendScreenPosRef}
       />
@@ -1169,6 +1479,8 @@ export function App() {
         syncConfig={syncConfig}
         realFriendCount={realFriends.length}
         bgActive={bgEnabled}
+        weather={myWeather}
+        daysTogether={daysTogether}
         onOpenProfile={() => setShowProfileModal(true)}
         onOpenPrivacy={() => {
           playFreeze();
@@ -1185,6 +1497,14 @@ export function App() {
         }}
         onToggleSound={handleToggleSound}
         onOpenSettings={() => setShowSettingsModal(true)}
+        onOpenTimeline={() => setShowTimelineModal(true)}
+        onWeatherTap={() => {
+          if (myWeather) {
+            showToast(
+              `${myWeather.emoji} ${myWeather.label} · ${myWeather.tempC}°C（体感 ${myWeather.apparentTempC}°C，风速 ${myWeather.windKmh} km/h）`,
+            );
+          }
+        }}
       />
 
       <FogStatsSheet
@@ -1214,12 +1534,44 @@ export function App() {
           distanceMeters={distanceMeters(user.coord, selectedFriend.coord)}
           effectivePrivacyForFriend={getEffectivePrivacyMode(privacy, selectedFriend.id, nowMs)}
           hasCustomOverride={Boolean(privacy.perFriendOverrides[selectedFriend.id])}
+          weather={friendWeatherMap[selectedFriend.id] ?? null}
+          unreadChatCount={unreadChatCount}
           nowMs={nowMs}
           onClose={() => setSelectedFriendId(null)}
           onSendEmoji={handleSendEmoji}
           onPoke={handlePoke}
+          onOpenChat={() => {
+            setUnreadChatCount(0);
+            setShowChatDrawer(true);
+          }}
           onBumpTest={handleBumpTest}
           onCyclePrivacyForFriend={handleCyclePrivacyForFriend}
+        />
+      )}
+
+      {playbackActive && (
+        <TrackPlaybackBar
+          points={todayTrack}
+          index={playbackIndex}
+          playing={playbackPlaying}
+          onChangeIndex={(idx) => {
+            setPlaybackPlaying(false);
+            setPlaybackIndex(idx);
+            const pt = todayTrack[idx];
+            if (pt) flyTo({ lat: pt.lat, lng: pt.lng });
+          }}
+          onTogglePlay={() => {
+            setPlaybackPlaying((prev) => {
+              if (!prev && playbackIndex >= todayTrack.length - 1) {
+                setPlaybackIndex(0);
+              }
+              return !prev;
+            });
+          }}
+          onClose={() => {
+            setPlaybackActive(false);
+            setPlaybackPlaying(false);
+          }}
         />
       )}
 
@@ -1242,6 +1594,8 @@ export function App() {
           setSelectedFriendId(null);
           setShowBubbleComposer((prev) => !prev);
         }}
+        onOpenPhotoMoment={() => setShowPhotoModal(true)}
+        onOpenTimeline={() => setShowTimelineModal(true)}
         onToggleSimWalk={() => {
           setIsSimWalk((prev) => {
             const next = !prev;
@@ -1343,6 +1697,60 @@ export function App() {
           spawnEmojiBurst('🔥', { x: window.innerWidth / 2, y: window.innerHeight * 0.5 }, 10);
           playPop(12);
         }}
+      />
+
+      <ChatDrawer
+        open={showChatDrawer}
+        me={user}
+        partner={selectedFriend ?? realFriends[0] ?? friends[0] ?? null}
+        messages={chatMessages}
+        dailyStats={dailyStats}
+        onClose={() => setShowChatDrawer(false)}
+        onSendMessage={handleSendChatMessage}
+        onOpenPhotoMoment={() => setShowPhotoModal(true)}
+        onPreviewPhoto={(url) => {
+          const found = photoMoments.find((p) => p.imageUrl === url);
+          if (found) setActivePhoto(found);
+        }}
+      />
+
+      <PhotoMomentModal
+        open={showPhotoModal}
+        placeLabel={user.placeName ? `${user.placeEmoji} ${user.placeName}` : city.name}
+        onClose={() => setShowPhotoModal(false)}
+        onPost={handlePostPhotoMoment}
+      />
+
+      <PhotoLightbox
+        moment={activePhoto}
+        onClose={() => setActivePhoto(null)}
+        onLike={handleLikePhoto}
+        onFlyTo={(m) => flyTo(m.coord, 16.5)}
+      />
+
+      <TimelineModal
+        open={showTimelineModal}
+        coupleSettings={coupleSettings}
+        bumpMemories={bumpMemories}
+        todayTrack={todayTrack}
+        photoMoments={photoMoments}
+        onClose={() => setShowTimelineModal(false)}
+        onSaveAnniversary={(date) => {
+          setCoupleSettings({ anniversaryDate: date });
+          if (date) showToast('恋爱纪念日已保存 💕');
+        }}
+        onStartPlayback={() => {
+          setPlaybackIndex(0);
+          setPlaybackActive(true);
+          setPlaybackPlaying(true);
+          const first = todayTrack[0];
+          if (first) flyTo({ lat: first.lat, lng: first.lng }, 15.5);
+        }}
+        onOpenPhoto={(pm) => {
+          setActivePhoto(pm);
+          flyTo(pm.coord, 16);
+        }}
+        onOpenPhotoComposer={() => setShowPhotoModal(true)}
       />
 
       {toast && (

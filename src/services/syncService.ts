@@ -1,8 +1,10 @@
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
 import type {
+  ChatMessage,
   Friend,
   IncomingReaction,
   LatLng,
+  PhotoMoment,
   PrivacyMode,
   PrivacySettings,
   SyncConfig,
@@ -236,6 +238,10 @@ export function getSyncStatus(config: SyncConfig): SyncStatus {
 export interface RealtimeCallbacks {
   onPeersChange: (peers: Friend[]) => void;
   onIncomingReaction: (reaction: IncomingReaction) => void;
+  onIncomingChat?: (msg: ChatMessage) => void;
+  onIncomingPhoto?: (moment: PhotoMoment) => void;
+  onPhotoLike?: (photoId: string, fromName: string) => void;
+  onHistoryLoaded?: (messages: ChatMessage[], photos: PhotoMoment[]) => void;
   onRequestSelfBroadcast: () => void;
   onStatusChange?: (connected: boolean, detail?: string) => void;
 }
@@ -244,6 +250,9 @@ type LocalRoomMessage =
   | { type: 'hello'; fromUserId: string }
   | { type: 'location'; snapshot: LocationSnapshot }
   | { type: 'reaction'; targetUserId: string; reaction: IncomingReaction }
+  | { type: 'chat'; msg: ChatMessage }
+  | { type: 'photo'; moment: PhotoMoment }
+  | { type: 'photo_like'; photoId: string; fromUserId: string; fromName: string }
   | { type: 'bye'; fromUserId: string };
 
 /**
@@ -294,6 +303,12 @@ export class RealtimeSyncClient {
           if (!msg.targetUserId || msg.targetUserId === this.myUserId) {
             this.callbacks.onIncomingReaction(msg.reaction);
           }
+        } else if (msg.type === 'chat' && msg.msg.senderId !== this.myUserId) {
+          this.callbacks.onIncomingChat?.(msg.msg);
+        } else if (msg.type === 'photo' && msg.moment.authorId !== this.myUserId) {
+          this.callbacks.onIncomingPhoto?.(msg.moment);
+        } else if (msg.type === 'photo_like' && msg.fromUserId !== this.myUserId) {
+          this.callbacks.onPhotoLike?.(msg.photoId, msg.fromName);
         } else if (msg.type === 'bye' && msg.fromUserId !== this.myUserId) {
           this.peers.delete(msg.fromUserId);
           this.emitPeers();
@@ -316,6 +331,7 @@ export class RealtimeSyncClient {
       });
 
       this.fetchRoomSnapshot(room);
+      this.fetchOptionalHistory(room);
 
       const channel = this.supabase
         .channel(`zenpop-room-${room}`, { config: { broadcast: { self: false } } })
@@ -356,6 +372,27 @@ export class RealtimeSyncClient {
           if (!data.reaction || data.reaction.fromUserId === this.myUserId) return;
           if (!data.targetUserId || data.targetUserId === this.myUserId) {
             this.callbacks.onIncomingReaction(data.reaction);
+          }
+        })
+        .on('broadcast', { event: 'chat_msg' }, ({ payload }) => {
+          if (this.closed || !payload) return;
+          const msg = payload as ChatMessage;
+          if (msg.senderId && msg.senderId !== this.myUserId) {
+            this.callbacks.onIncomingChat?.(msg);
+          }
+        })
+        .on('broadcast', { event: 'photo_moment' }, ({ payload }) => {
+          if (this.closed || !payload) return;
+          const moment = payload as PhotoMoment;
+          if (moment.authorId && moment.authorId !== this.myUserId) {
+            this.callbacks.onIncomingPhoto?.(moment);
+          }
+        })
+        .on('broadcast', { event: 'photo_like' }, ({ payload }) => {
+          if (this.closed || !payload) return;
+          const d = payload as { photoId?: string; fromUserId?: string; fromName?: string };
+          if (d.photoId && d.fromUserId !== this.myUserId) {
+            this.callbacks.onPhotoLike?.(d.photoId, d.fromName || '好友');
           }
         })
         .subscribe((status) => {
@@ -523,6 +560,165 @@ export class RealtimeSyncClient {
             combo: reaction.combo,
             kind: reaction.kind,
           })
+          .then(() => undefined, () => undefined);
+      }
+    }
+  }
+
+  private async fetchOptionalHistory(room: string): Promise<void> {
+    if (!this.supabase || !this.callbacks.onHistoryLoaded) return;
+    const msgs: ChatMessage[] = [];
+    const photos: PhotoMoment[] = [];
+    try {
+      const { data: msgRows } = await this.supabase
+        .from('couple_messages')
+        .select('*')
+        .eq('room_code', room)
+        .order('created_at', { ascending: false })
+        .limit(30);
+      if (Array.isArray(msgRows)) {
+        for (const r of msgRows.reverse()) {
+          msgs.push({
+            id: String(r.id),
+            roomCode: String(r.room_code),
+            senderId: String(r.sender_id),
+            senderName: String(r.sender_name || '好友'),
+            senderEmoji: String(r.sender_emoji || '😎'),
+            senderAvatarUrl: r.sender_avatar_url ?? null,
+            text: String(r.text || ''),
+            photoUrl: r.photo_url ?? null,
+            createdAtMs: Date.parse(r.created_at) || Date.now(),
+          });
+        }
+      }
+    } catch {
+      // Optional table may not exist yet — Realtime Broadcast still works!
+    }
+    try {
+      const { data: photoRows } = await this.supabase
+        .from('photo_moments')
+        .select('*')
+        .eq('room_code', room)
+        .order('created_at', { ascending: false })
+        .limit(20);
+      if (Array.isArray(photoRows)) {
+        for (const r of photoRows) {
+          photos.push({
+            id: String(r.id),
+            roomCode: String(r.room_code),
+            authorId: String(r.author_id),
+            authorName: String(r.author_name || '好友'),
+            authorEmoji: String(r.author_emoji || '😎'),
+            authorAvatarUrl: r.author_avatar_url ?? null,
+            imageUrl: String(r.image_url || ''),
+            caption: String(r.caption || ''),
+            coord: { lat: Number(r.lat), lng: Number(r.lng) },
+            placeName: String(r.place_name || ''),
+            likes: Number(r.likes || 0),
+            createdAtMs: Date.parse(r.created_at) || Date.now(),
+          });
+        }
+      }
+    } catch {
+      // Optional table may not exist yet
+    }
+    if (!this.closed && (msgs.length > 0 || photos.length > 0)) {
+      this.callbacks.onHistoryLoaded(msgs, photos);
+    }
+  }
+
+  async sendChatMessage(msg: ChatMessage): Promise<void> {
+    if (this.closed || !this.config.enabled) return;
+    if (this.config.transport === 'local-room' && this.bc) {
+      this.bc.postMessage({ type: 'chat', msg } satisfies LocalRoomMessage);
+      return;
+    }
+    if (this.config.transport === 'supabase') {
+      if (this.channel) {
+        this.channel
+          .send({ type: 'broadcast', event: 'chat_msg', payload: msg })
+          .catch(() => undefined);
+      }
+      if (this.supabase) {
+        await this.supabase
+          .from('couple_messages')
+          .insert({
+            id: msg.id,
+            room_code: msg.roomCode,
+            sender_id: msg.senderId,
+            sender_name: msg.senderName,
+            sender_emoji: msg.senderEmoji,
+            sender_avatar_url: msg.senderAvatarUrl,
+            text: msg.text,
+            photo_url: msg.photoUrl ?? null,
+            created_at: new Date(msg.createdAtMs).toISOString(),
+          })
+          .then(() => undefined, () => undefined);
+      }
+    }
+  }
+
+  async publishPhotoMoment(moment: PhotoMoment): Promise<void> {
+    if (this.closed || !this.config.enabled) return;
+    if (this.config.transport === 'local-room' && this.bc) {
+      this.bc.postMessage({ type: 'photo', moment } satisfies LocalRoomMessage);
+      return;
+    }
+    if (this.config.transport === 'supabase') {
+      if (this.channel) {
+        this.channel
+          .send({ type: 'broadcast', event: 'photo_moment', payload: moment })
+          .catch(() => undefined);
+      }
+      if (this.supabase) {
+        await this.supabase
+          .from('photo_moments')
+          .insert({
+            id: moment.id,
+            room_code: moment.roomCode,
+            author_id: moment.authorId,
+            author_name: moment.authorName,
+            author_emoji: moment.authorEmoji,
+            author_avatar_url: moment.authorAvatarUrl,
+            image_url: moment.imageUrl,
+            caption: moment.caption,
+            lat: moment.coord.lat,
+            lng: moment.coord.lng,
+            place_name: moment.placeName,
+            likes: moment.likes,
+            created_at: new Date(moment.createdAtMs).toISOString(),
+          })
+          .then(() => undefined, () => undefined);
+      }
+    }
+  }
+
+  async likePhotoMoment(photoId: string, nextLikes: number, fromName: string): Promise<void> {
+    if (this.closed || !this.config.enabled) return;
+    if (this.config.transport === 'local-room' && this.bc) {
+      this.bc.postMessage({
+        type: 'photo_like',
+        photoId,
+        fromUserId: this.myUserId,
+        fromName,
+      } satisfies LocalRoomMessage);
+      return;
+    }
+    if (this.config.transport === 'supabase') {
+      if (this.channel) {
+        this.channel
+          .send({
+            type: 'broadcast',
+            event: 'photo_like',
+            payload: { photoId, fromUserId: this.myUserId, fromName },
+          })
+          .catch(() => undefined);
+      }
+      if (this.supabase) {
+        await this.supabase
+          .from('photo_moments')
+          .update({ likes: nextLikes })
+          .eq('id', photoId)
           .then(() => undefined, () => undefined);
       }
     }

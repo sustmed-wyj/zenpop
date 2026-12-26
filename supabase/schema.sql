@@ -2,8 +2,8 @@
 -- 使用方式：
 -- 1. 在 https://supabase.com 创建免费项目
 -- 2. 打开 SQL Editor，粘贴运行本文件（支持重复执行、兼容旧表升级）
--- 3. 在 Project Settings -> API 复制 Project URL 和 anon public key
--- 4. 填入 ZenPop 右上角「设置」->「Supabase 免费云端」，生成情侣邀请链接发给对方即可
+-- 3. 在 Project Settings -> API Keys 复制 Project URL 和 Publishable / Anon Key
+-- 4. 填入 ZenPop 右上角「设置」->「Supabase 免费云端」，生成情侣口令发给对方即可
 
 create table if not exists public.user_locations (
   room_code text not null,
@@ -16,7 +16,7 @@ create table if not exists public.user_locations (
   lat double precision not null,
   lng double precision not null,
   speed_kmh double precision not null default 0,
-  battery integer not null default 100,
+  battery integer not null default -1,
   is_charging boolean not null default false,
   privacy_mode text not null default 'precise',
   blur_radius_m integer not null default 0,
@@ -29,7 +29,7 @@ create table if not exists public.user_locations (
   primary key (room_code, user_id)
 );
 
--- 若 previously 运行过旧版 schema，自动补齐新增列
+-- 兼容旧版 schema 自动补齐新增列
 alter table public.user_locations add column if not exists avatar_url text;
 alter table public.user_locations add column if not exists color_from text not null default '#6366f1';
 alter table public.user_locations add column if not exists color_to text not null default '#ec4899';
@@ -55,33 +55,79 @@ create table if not exists public.emoji_reactions (
 alter table public.emoji_reactions add column if not exists sender_user_id text;
 alter table public.emoji_reactions add column if not exists kind text not null default 'emoji';
 
--- 开启 Realtime 推送（重复运行报错可忽略）
+-- 可选：情侣微聊记录表（不建也能通过 Realtime Broadcast 实时聊，建表后支持离线历史拉取）
+create table if not exists public.couple_messages (
+  id text primary key,
+  room_code text not null,
+  sender_id text not null,
+  sender_name text not null,
+  sender_emoji text not null default '😎',
+  sender_avatar_url text,
+  text text not null default '',
+  photo_url text,
+  created_at timestamptz not null default now()
+);
+
+-- 可选：随手 po 照片墙表（不建也能实时同步，建表后支持跨设备历史回看）
+create table if not exists public.photo_moments (
+  id text primary key,
+  room_code text not null,
+  author_id text not null,
+  author_name text not null,
+  author_emoji text not null default '😎',
+  author_avatar_url text,
+  image_url text not null,
+  caption text not null default '',
+  lat double precision not null,
+  lng double precision not null,
+  place_name text not null default '',
+  likes integer not null default 0,
+  created_at timestamptz not null default now()
+);
+
+-- 开启 Realtime 推送（重复运行自动忽略）
 do $$
 begin
   alter publication supabase_realtime add table public.user_locations;
-exception when duplicate_object then
-  null;
+exception when duplicate_object then null;
 end $$;
 
 do $$
 begin
   alter publication supabase_realtime add table public.emoji_reactions;
-exception when duplicate_object then
-  null;
+exception when duplicate_object then null;
 end $$;
 
--- 小圈子房间简化 RLS（仅自己和另一半/好友用，正式公开上架建议接入 Supabase Auth）
+do $$
+begin
+  alter publication supabase_realtime add table public.couple_messages;
+exception when duplicate_object then null;
+end $$;
+
+do $$
+begin
+  alter publication supabase_realtime add table public.photo_moments;
+exception when duplicate_object then null;
+end $$;
+
+-- 小圈子房间简化 RLS
 alter table public.user_locations enable row level security;
 alter table public.emoji_reactions enable row level security;
+alter table public.couple_messages enable row level security;
+alter table public.photo_moments enable row level security;
 
 drop policy if exists "allow room read write locations" on public.user_locations;
 create policy "allow room read write locations"
-  on public.user_locations for all
-  using (true)
-  with check (true);
+  on public.user_locations for all using (true) with check (true);
 
 drop policy if exists "allow room read write reactions" on public.emoji_reactions;
 create policy "allow room read write reactions"
-  on public.emoji_reactions for all
-  using (true)
-  with check (true);
+  on public.emoji_reactions for all using (true) with check (true);
+
+drop policy if exists "allow room read write messages" on public.couple_messages;
+create policy "allow room read write messages"
+  on public.couple_messages for all using (true) with check (true);
+
+drop policy if exists "allow room read write photos" on public.photo_moments;
+create policy "allow room read write photos"
+  on public.photo_moments for all using (true) with check (true);

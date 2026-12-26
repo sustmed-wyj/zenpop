@@ -360,3 +360,45 @@
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
   pointer-events: none;
 }
+
+/* Polaroid snap photo pin (inner wrapper only; outer .maplibregl-marker stays bare & absolute) */
+.zen-photo-pin {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: pointer;
+  transform-origin: center bottom;
+  transition: transform 0.2s cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+
+.zen-photo-pin:hover {
+  transform: scale(1.1) rotate(0deg);
+}
+
+.zen-photo-card {
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  padding: 2.5px;
+  background: #fff;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.42);
+  overflow: hidden;
+}
+
+.zen-photo-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 9px;
+  display: block;
+}
+
+.zen-replay-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #38bdf8, #ec4899);
+  border: 3px solid #ffffff;
+  box-shadow: 0 0 0 6px rgba(56, 189, 248, 0.32), 0 4px 14px rgba(0, 0, 0, 0.45);
+}

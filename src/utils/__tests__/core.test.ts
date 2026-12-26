@@ -11,6 +11,14 @@ import { DEFAULT_PRIVACY_SETTINGS, resolveVisibleLocation } from '../privacy';
 import { buildInviteUrl, decodeInviteCode, encodeInviteCode } from '../invite';
 import { buildIosShortcutGuide } from '../iosShortcut';
 import { matchSavedPlace, updateStayTracker } from '../places';
+import {
+  appendTrackPoint,
+  computeDaysTogether,
+  createEmptyDailyStats,
+  recordDailyInteraction,
+  totalTrackDistanceMeters,
+} from '../couple';
+import { mapWeatherCode } from '../../services/weatherService';
 import { addVisitedPoint, computeFogStats, coordToCellKey } from '../../services/fogOfWar';
 import { CITY_PRESETS } from '../../services/simulation';
 import { buildPublishableLocation } from '../../services/syncService';
@@ -287,5 +295,42 @@ describe('saved places and stay tracker', () => {
     const moved = updateStayTracker(home.coord, 1000, { lat: 31.233, lng: 121.476 }, 9000);
     expect(moved.changed).toBe(true);
     expect(moved.stayStartMs).toBe(9000);
+  });
+});
+
+describe('couple features & weather', () => {
+  it('computes inclusive days together accurately', () => {
+    const now = new Date(2026, 11, 27, 12, 0).getTime();
+    expect(computeDaysTogether('2026-12-27', now)).toBe(1);
+    expect(computeDaysTogether('2026-12-20', now)).toBe(8);
+    expect(computeDaysTogether('2027-01-01', now)).toBeNull();
+    expect(computeDaysTogether(null, now)).toBeNull();
+  });
+
+  it('appends track points only when moving >= 25m or after 5 minutes', () => {
+    const p1 = { lat: 31.2304, lng: 121.4737 };
+    let pts = appendTrackPoint([], p1, 0, 1000);
+    expect(pts).toHaveLength(1);
+    pts = appendTrackPoint(pts, { lat: 31.23042, lng: 121.47372 }, 0, 5000);
+    expect(pts).toHaveLength(1);
+    pts = appendTrackPoint(pts, { lat: 31.231, lng: 121.4737 }, 12, 10_000);
+    expect(pts).toHaveLength(2);
+    expect(totalTrackDistanceMeters(pts)).toBeGreaterThan(60);
+  });
+
+  it('records daily interaction counts and maps WMO weather codes', () => {
+    let stats = createEmptyDailyStats('2026-12-27');
+    stats = recordDailyInteraction(stats, 'sentEmoji', '❤️', new Date(2026, 11, 27, 10).getTime());
+    stats = recordDailyInteraction(stats, 'receivedMsg', undefined, new Date(2026, 11, 27, 10).getTime());
+    stats = recordDailyInteraction(stats, 'bump', undefined, new Date(2026, 11, 27, 10).getTime());
+    expect(stats.sentEmojis).toBe(1);
+    expect(stats.receivedMessages).toBe(1);
+    expect(stats.bumps).toBe(1);
+    expect(stats.emojiCounts['❤️']).toBe(1);
+
+    expect(mapWeatherCode(0, true)).toEqual({ label: '晴', emoji: '☀️' });
+    expect(mapWeatherCode(0, false)).toEqual({ label: '晴夜', emoji: '🌙' });
+    expect(mapWeatherCode(61, true).label).toBe('小雨');
+    expect(mapWeatherCode(95, true).label).toBe('雷阵雨');
   });
 });

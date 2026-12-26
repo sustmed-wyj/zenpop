@@ -60,6 +60,44 @@ export function compressImageToAvatarDataUrl(
   });
 }
 
+/**
+ * Compress a photo moment preserving aspect ratio (max edge `maxDim`, default 720px JPEG),
+ * balancing crisp photo quality with fast Realtime sync (~45–95KB).
+ */
+export function compressPhotoMomentDataUrl(
+  file: File,
+  maxDim: number = 720,
+  quality: number = 0.78,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('读取照片失败'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('不支持的图片格式'));
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('无法创建画布'));
+          return;
+        }
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 /** Escape HTML text when injecting dynamic strings into MapLibre HTML markers. */
 export function escapeHtml(str: string): string {
   return str

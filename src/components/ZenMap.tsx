@@ -5,8 +5,10 @@ import type {
   Friend,
   LatLng,
   MapStyleId,
+  PhotoMoment,
   PingWave,
   PrivacySettings,
+  TrackPoint,
   UserState,
 } from '../types';
 import {
@@ -28,10 +30,14 @@ interface ZenMapProps {
   fogEnabled: boolean;
   fogCells: Record<string, FogCell>;
   pingWaves: PingWave[];
+  photoMoments: PhotoMoment[];
+  trackPoints: TrackPoint[];
+  replayCoord: LatLng | null;
   isSimWalk: boolean;
   pitch3d: boolean;
   cameraCommand: { seq: number; coord: LatLng; zoom?: number; pitch?: number } | null;
   onSelectFriend: (friendId: string | null) => void;
+  onSelectPhoto: (moment: PhotoMoment) => void;
   onMapClickCoord: (wgsCoord: LatLng) => void;
   onMapReady?: () => void;
   onTileFallback?: () => void;
@@ -342,10 +348,14 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   fogEnabled,
   fogCells,
   pingWaves,
+  photoMoments,
+  trackPoints,
+  replayCoord,
   isSimWalk,
   pitch3d,
   cameraCommand,
   onSelectFriend,
+  onSelectPhoto,
   onMapClickCoord,
   onMapReady,
   getFriendScreenPosRef,
@@ -354,9 +364,11 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   const mapRef = useRef<maplibregl.Map | null>(null);
   const fogCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const friendMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
+  const photoMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
   const meMarkerRef = useRef<maplibregl.Marker | null>(null);
   const ghostMarkerRef = useRef<maplibregl.Marker | null>(null);
   const distBadgeMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const replayMarkerRef = useRef<maplibregl.Marker | null>(null);
   const pingMarkersRef = useRef<Map<number, maplibregl.Marker>>(new Map());
   const currentStyleRef = useRef<MapStyleId>(mapStyle);
 
@@ -368,8 +380,11 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     privacy,
     fogEnabled,
     fogCells,
+    trackPoints,
+    replayCoord,
     isSimWalk,
     onSelectFriend,
+    onSelectPhoto,
     onMapClickCoord,
   });
   latestRef.current = {
@@ -380,8 +395,11 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     privacy,
     fogEnabled,
     fogCells,
+    trackPoints,
+    replayCoord,
     isSimWalk,
     onSelectFriend,
+    onSelectPhoto,
     onMapClickCoord,
   };
 
@@ -597,6 +615,47 @@ export const ZenMap: React.FC<ZenMapProps> = ({
         },
       });
     }
+
+    // 4. Today's track playback line (only shown while replaying)
+    const trackFeatures: GeoJSON.Feature[] = [];
+    const { trackPoints: curTrack, replayCoord: curReplay } = latestRef.current;
+    if (curReplay && curTrack.length >= 2) {
+      const coords = curTrack.map((pt) => {
+        const mp = toMapCoord({ lat: pt.lat, lng: pt.lng }, style);
+        return [mp.lng, mp.lat] as [number, number];
+      });
+      trackFeatures.push({
+        type: 'Feature',
+        properties: {},
+        geometry: { type: 'LineString', coordinates: coords },
+      });
+    }
+    const hasTrackSrc = ensureSource('zen-track-src', {
+      type: 'FeatureCollection',
+      features: trackFeatures,
+    });
+    if (!hasTrackSrc) {
+      map.addLayer({
+        id: 'zen-track-glow',
+        type: 'line',
+        source: 'zen-track-src',
+        paint: {
+          'line-color': '#38bdf8',
+          'line-width': 8,
+          'line-opacity': 0.35,
+        },
+      });
+      map.addLayer({
+        id: 'zen-track-core',
+        type: 'line',
+        source: 'zen-track-src',
+        paint: {
+          'line-color': '#f472b6',
+          'line-width': 3.5,
+          'line-opacity': 0.95,
+        },
+      });
+    }
   };
 
   useEffect(() => {
@@ -657,6 +716,8 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     return () => {
       friendMarkersRef.current.forEach((m) => m.remove());
       friendMarkersRef.current.clear();
+      photoMarkersRef.current.forEach((m) => m.remove());
+      photoMarkersRef.current.clear();
       pingMarkersRef.current.forEach((m) => m.remove());
       pingMarkersRef.current.clear();
       meMarkerRef.current?.remove();
@@ -665,6 +726,8 @@ export const ZenMap: React.FC<ZenMapProps> = ({
       ghostMarkerRef.current = null;
       distBadgeMarkerRef.current?.remove();
       distBadgeMarkerRef.current = null;
+      replayMarkerRef.current?.remove();
+      replayMarkerRef.current = null;
       fogCanvas.remove();
       map.remove();
       mapRef.current = null;
@@ -880,6 +943,72 @@ export const ZenMap: React.FC<ZenMapProps> = ({
       pingMarkersRef.current.set(w.id, marker);
     });
   }, [pingWaves, mapStyle]);
+
+  // Render Polaroid photo moment pins on map (bare outer marker root!)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const activeIds = new Set(photoMoments.map((pm) => pm.id));
+    photoMarkersRef.current.forEach((m, id) => {
+      if (!activeIds.has(id)) {
+        m.remove();
+        photoMarkersRef.current.delete(id);
+      }
+    });
+
+    photoMoments.forEach((pm) => {
+      const p = toMapCoord(pm.coord, mapStyle);
+      const existing = photoMarkersRef.current.get(pm.id);
+      if (existing) {
+        existing.setLngLat([p.lng, p.lat]);
+        return;
+      }
+      const el = document.createElement('div');
+      el.className = 'zen-marker-root';
+      el.innerHTML = `
+        <div class="zen-photo-pin">
+          <div class="zen-photo-card">
+            <img src="${escapeHtml(pm.imageUrl)}" alt="" />
+          </div>
+          <div class="zen-marker-pointer" style="border-top-color:#fff;"></div>
+          <div class="zen-ground-dot" style="background:#ec4899;"></div>
+        </div>
+      `;
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        latestRef.current.onSelectPhoto(pm);
+      });
+      const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+        .setLngLat([p.lng, p.lat])
+        .addTo(map);
+      photoMarkersRef.current.set(pm.id, marker);
+    });
+  }, [photoMoments, mapStyle]);
+
+  // Render track playback glowing dot + polyline overlay
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (replayCoord) {
+      const p = toMapCoord(replayCoord, mapStyle);
+      if (!replayMarkerRef.current) {
+        const el = document.createElement('div');
+        el.style.pointerEvents = 'none';
+        el.innerHTML = '<div class="zen-replay-dot"></div>';
+        replayMarkerRef.current = new maplibregl.Marker({ element: el, anchor: 'center' })
+          .setLngLat([p.lng, p.lat])
+          .addTo(map);
+      } else {
+        replayMarkerRef.current.setLngLat([p.lng, p.lat]);
+      }
+    } else if (replayMarkerRef.current) {
+      replayMarkerRef.current.remove();
+      replayMarkerRef.current = null;
+    }
+    syncOverlays();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [replayCoord, trackPoints, mapStyle]);
 
   const wrapperClass =
     mapStyle === 'amap-dark'

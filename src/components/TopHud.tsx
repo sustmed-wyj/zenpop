@@ -19,6 +19,7 @@ import type {
   PrivacyMode,
   SyncConfig,
   UserState,
+  WeatherInfo,
 } from '../types';
 import { PRIVACY_MODE_META } from '../utils/privacy';
 import { formatSpeedLabel } from '../utils/coordTransform';
@@ -36,6 +37,8 @@ interface TopHudProps {
   syncConfig: SyncConfig;
   realFriendCount: number;
   bgActive: boolean;
+  weather: WeatherInfo | null;
+  daysTogether: number | null;
   onOpenProfile: () => void;
   onOpenPrivacy: () => void;
   onToggleFog: () => void;
@@ -43,6 +46,8 @@ interface TopHudProps {
   onTogglePitch3d: () => void;
   onToggleSound: () => void;
   onOpenSettings: () => void;
+  onOpenTimeline: () => void;
+  onWeatherTap: () => void;
 }
 
 const MAP_STYLE_LABELS: Record<MapStyleId, { name: string; emoji: string }> = {
@@ -65,6 +70,8 @@ export const TopHud: React.FC<TopHudProps> = ({
   syncConfig,
   realFriendCount,
   bgActive,
+  weather,
+  daysTogether,
   onOpenProfile,
   onOpenPrivacy,
   onToggleFog,
@@ -72,6 +79,8 @@ export const TopHud: React.FC<TopHudProps> = ({
   onTogglePitch3d,
   onToggleSound,
   onOpenSettings,
+  onOpenTimeline,
+  onWeatherTap,
 }) => {
   const privacyMeta = PRIVACY_MODE_META[privacyMode];
   const speedInfo = formatSpeedLabel(user.speedKmh);
@@ -151,8 +160,27 @@ export const TopHud: React.FC<TopHudProps> = ({
           </div>
         </button>
 
-        {/* Active Room / Background / Ghost / Fog chips */}
+        {/* Active Room / Days / Weather / Background / Ghost / Fog chips */}
         <div className="flex flex-wrap gap-1.5">
+          {weather && (
+            <button
+              onClick={onWeatherTap}
+              className="glass-pill flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold text-white transition hover:scale-105"
+            >
+              <span>{weather.emoji}</span>
+              <span>{weather.tempC}°C</span>
+              <span className="text-[10px] font-medium text-slate-300">{weather.label}</span>
+            </button>
+          )}
+          {daysTogether !== null && (
+            <button
+              onClick={onOpenTimeline}
+              className="glass-pill flex items-center gap-1 rounded-full border-pink-400/50 bg-pink-500/20 px-2.5 py-1 text-[11px] font-bold text-pink-100 transition hover:scale-105"
+            >
+              <span>💕</span>
+              <span>第 {daysTogether} 天</span>
+            </button>
+          )}
           {syncConfig.enabled && syncConfig.transport !== 'off' && syncConfig.roomCode.trim() && (
             <button
               onClick={onOpenSettings}
