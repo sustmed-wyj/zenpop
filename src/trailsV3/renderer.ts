@@ -404,6 +404,11 @@ export class LivingMotionEngine {
       );
       if (samples.length < 2) continue;
 
+      // Avoid sharp hard triangular stubs right after page load when trail has < 22px arc length
+      const totalArc = samples[samples.length - 1].arcLen;
+      if (totalArc < 16) continue;
+      const stubFade = Math.min(1, (totalArc - 16) / 34);
+
       const palette = deriveTrailPalette(subj.primaryHex, subj.secondaryHex, isDarkMap);
 
       if (gl && prog && this.vbo) {
@@ -454,7 +459,7 @@ export class LivingMotionEngine {
         gl.uniform1f(u.u_time, timeSec);
         gl.uniform1f(u.u_mode, asset.shaderMode);
         gl.uniform1f(u.u_isDark, isDarkMap ? 1.0 : 0.0);
-        gl.uniform1f(u.u_opacity, params.opacity);
+        gl.uniform1f(u.u_opacity, params.opacity * stubFade);
         gl.uniform1f(u.u_textureDensity, params.textureDensity);
         gl.uniform1f(u.u_highlight, params.highlightIntensity);
         gl.uniform1f(u.u_edgeBreakup, params.edgeBreakup);

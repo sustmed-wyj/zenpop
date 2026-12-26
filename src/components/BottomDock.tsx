@@ -48,8 +48,8 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex flex-col items-center gap-2 px-3 pb-safe">
       {/* Unified Atelier Atlas quick action rail (edge-fade mask hints horizontal scroll on compact phones) */}
-      <div className="pointer-events-auto aa-dock-fade flex max-w-full items-center gap-1 overflow-x-auto px-3 py-0.5 no-scrollbar">
-        <div className="aa-hud-pill flex items-center gap-0.5 rounded-full p-1">
+      <div className="pointer-events-auto aa-dock-fade flex max-w-full items-center overflow-x-auto px-2 py-0.5 no-scrollbar">
+        <div className="aa-hud-pill flex items-center gap-0.5 rounded-full p-1 pr-3">
           <button
             onClick={onCenterMe}
             className="flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition hover:bg-black/5 active:scale-95"
@@ -63,7 +63,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
             className="flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition hover:bg-black/5 active:scale-95"
           >
             <Camera className="h-3.5 w-3.5 text-rose-500" />
-            <span>po图</span>
+            <span>随拍</span>
           </button>
 
           <button

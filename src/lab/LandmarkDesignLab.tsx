@@ -202,6 +202,13 @@ const SyncMapViewport: React.FC<SyncMapViewportProps> = ({
         ? 'zen-map-vivid'
         : '';
 
+  const atmosphereOverlay =
+    timeOfDay === 'dusk'
+      ? 'linear-gradient(180deg, rgba(84, 72, 126, 0.36) 0%, rgba(168, 114, 92, 0.22) 55%, rgba(28, 32, 54, 0.28) 100%)'
+      : timeOfDay === 'dawn'
+        ? 'linear-gradient(180deg, rgba(164, 178, 212, 0.26) 0%, rgba(242, 206, 186, 0.16) 60%, rgba(110, 120, 148, 0.14) 100%)'
+        : 'none';
+
   return (
     <div
       onClick={onSelect}
@@ -213,13 +220,23 @@ const SyncMapViewport: React.FC<SyncMapViewportProps> = ({
     >
       <div ref={containerRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
 
-      {/* Quiet museum-style caption chip */}
-      <div className="pointer-events-none absolute left-2.5 top-2.5 flex flex-col gap-0.5 rounded-xl border border-white/15 bg-[#12161f]/75 px-2.5 py-1.5 backdrop-blur-md">
-        <div className="flex items-center gap-1.5">
-          <span className="text-[11px] font-bold tracking-wide text-[#f4f1ea]">{label}</span>
+      {/* Real atmospheric tint veil unifying basemap & 3D tower for Dawn / Dusk moods */}
+      {atmosphereOverlay !== 'none' && (
+        <div
+          className="pointer-events-none absolute inset-0"
+          style={{ background: atmosphereOverlay, mixBlendMode: 'multiply' }}
+        />
+      )}
+
+      {/* Quiet museum-style caption chip (only in 3-column comparison to eliminate redundant noise in single view) */}
+      {onSelect && (
+        <div className="pointer-events-none absolute left-2.5 top-2.5 flex flex-col gap-0.5 rounded-xl border border-white/15 bg-[#12161f]/78 px-2.5 py-1.5 backdrop-blur-md">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] font-bold tracking-wide text-[#f4f1ea]">{label}</span>
+          </div>
+          <span className="text-[9px] tracking-wide text-[#cbd5e1]/90">{composition}</span>
         </div>
-        <span className="text-[9px] tracking-wide text-[#cbd5e1]/80">{composition}</span>
-      </div>
+      )}
 
       {contextLost && (
         <div className="absolute inset-0 flex items-center justify-center bg-slate-950/80 p-4 text-center text-xs text-slate-200">

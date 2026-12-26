@@ -23,19 +23,19 @@ export function AchievementBanner({ achievement, onDismiss }: AchievementBannerP
       <button
         type="button"
         onClick={onDismiss}
-        className="pointer-events-auto zen-pop-in flex max-w-sm items-center gap-3 rounded-2xl border border-[#e3cfa6]/45 bg-[#141821]/92 px-4 py-2.5 text-left text-[#f4f1ea] shadow-[0_14px_38px_rgba(15,23,42,0.42)] backdrop-blur-xl transition-transform active:scale-95"
+        className="pointer-events-auto zen-pop-in aa-hud-pill flex max-w-sm items-center gap-3 rounded-2xl border-[#c9a96e]/55 px-4 py-2.5 text-left transition-transform active:scale-95"
       >
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#e3cfa6]/30 bg-[#e3cfa6]/12 text-xl">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#c9a96e]/40 bg-[#c9a96e]/15 text-xl">
           {achievement.emoji}
         </div>
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-[10px] font-bold tracking-[0.06em] text-[#e3cfa6]">
+          <div className="flex items-center gap-1.5 text-[10px] font-bold tracking-[0.06em] text-[#b08944]">
             <span>发现隐藏彩蛋</span>
           </div>
-          <div className="truncate text-sm font-bold text-[#f7f4ee]">
+          <div className="truncate text-sm font-bold">
             「{achievement.title}」
           </div>
-          <div className="truncate text-[11px] text-[#aeb7c4]">
+          <div className="aa-hud-muted truncate text-[11px]">
             {achievement.description}
           </div>
         </div>

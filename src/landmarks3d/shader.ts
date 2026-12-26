@@ -75,21 +75,21 @@ export const ARCH_SOLID_FS = `
   }
 
   // Exact inverse of .zen-map-dark CSS filter:
-  // invert(0.92) hue-rotate(196deg) saturate(0.72) brightness(0.84) contrast(1.08)
+  // invert(0.93) hue-rotate(198deg) saturate(0.34) brightness(0.82) contrast(1.08)
   vec3 undoDarkMapCssFilter(vec3 target) {
     vec3 c = (target - 0.5) / 1.08 + 0.5;
-    c = c / 0.84;
+    c = c / 0.82;
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    c = mix(vec3(l), c, 1.0 / 0.72);
-    float cosA = -0.9612617;
-    float sinA = 0.2756374;
+    c = mix(vec3(l), c, 1.0 / 0.34);
+    float cosA = -0.9510565;
+    float sinA = 0.3090170;
     mat3 hueInv = mat3(
       0.213 + cosA * 0.787 - sinA * 0.213, 0.213 - cosA * 0.213 + sinA * 0.143, 0.213 - cosA * 0.213 - sinA * 0.787,
       0.715 - cosA * 0.715 - sinA * 0.715, 0.715 + cosA * 0.285 + sinA * 0.140, 0.715 - cosA * 0.715 + sinA * 0.715,
       0.072 - cosA * 0.072 + sinA * 0.928, 0.072 - cosA * 0.072 - sinA * 0.283, 0.072 + cosA * 0.928 + sinA * 0.072
     );
     c = hueInv * c;
-    c = (0.92 - c) / 0.84;
+    c = (0.93 - c) / 0.86;
     return clamp(c, 0.0, 1.0);
   }
 
@@ -277,18 +277,18 @@ export const ARCH_SHADOW_FS = `
 
   vec3 undoDarkMapCssFilter(vec3 target) {
     vec3 c = (target - 0.5) / 1.08 + 0.5;
-    c = c / 0.84;
+    c = c / 0.82;
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    c = mix(vec3(l), c, 1.0 / 0.72);
-    float cosA = -0.9612617;
-    float sinA = 0.2756374;
+    c = mix(vec3(l), c, 1.0 / 0.34);
+    float cosA = -0.9510565;
+    float sinA = 0.3090170;
     mat3 hueInv = mat3(
       0.213 + cosA * 0.787 - sinA * 0.213, 0.213 - cosA * 0.213 + sinA * 0.143, 0.213 - cosA * 0.213 - sinA * 0.787,
       0.715 - cosA * 0.715 - sinA * 0.715, 0.715 + cosA * 0.285 + sinA * 0.140, 0.715 - cosA * 0.715 + sinA * 0.715,
       0.072 - cosA * 0.072 + sinA * 0.928, 0.072 - cosA * 0.072 - sinA * 0.283, 0.072 + cosA * 0.928 + sinA * 0.072
     );
     c = hueInv * c;
-    c = (0.92 - c) / 0.84;
+    c = (0.93 - c) / 0.86;
     return clamp(c, 0.0, 1.0);
   }
 

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Building2, Layers, Palette, Sparkles } from 'lucide-react';
+import { ArrowLeft, Building2, Palette, Sparkles, SlidersHorizontal } from 'lucide-react';
 import { TRAIL_V3_ASSETS, TRAIL_V3_THEMES } from '../trailsV3/types';
 import { ARCH_STYLE_META } from '../landmarks3d/types';
 
@@ -17,7 +17,6 @@ export const VisualComparisonGallery: React.FC<VisualComparisonGalleryProps> = (
   onExit,
 }) => {
   const [tab, setTab] = useState<GalleryTab>('overview');
-  const [previewDark, setPreviewDark] = useState(false);
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-[#0e1117] text-[#f4f1ea]">
@@ -32,20 +31,20 @@ export const VisualComparisonGallery: React.FC<VisualComparisonGalleryProps> = (
             <ArrowLeft className="h-4 w-4" />
           </button>
           <div>
-            <h1 className="text-sm font-bold tracking-wide">Atelier Atlas · 全局视觉对比画廊</h1>
-            <p className="text-[10px] text-[#9aa5b6]">
-              Overnight Autonomous Engineering · 审美体系、方案演进与实时实验室总览
+            <h1 className="text-sm font-bold tracking-wide">ZenPop · 视觉演进与设计实验室</h1>
+            <p className="text-[11px] text-[#cbd5e1]">
+              全局视觉规范、拖尾方案对比、3D 地标建筑与独立反方审查记录
             </p>
           </div>
         </div>
 
-        <div className="flex gap-1 overflow-x-auto no-scrollbar">
+        <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
           {(
             [
-              { id: 'overview', label: '地图与 UI 升级', icon: Layers },
+              { id: 'overview', label: '本轮改进与已知差距', icon: SlidersHorizontal },
               { id: 'trails', label: '拖尾 V2 → V3', icon: Sparkles },
               { id: 'landmarks', label: '3D 地标微缩', icon: Building2 },
-              { id: 'tokens', label: '设计规范 Tokens', icon: Palette },
+              { id: 'tokens', label: '设计 Tokens', icon: Palette },
             ] as const
           ).map(({ id, label, icon: Icon }) => (
             <button
@@ -55,7 +54,7 @@ export const VisualComparisonGallery: React.FC<VisualComparisonGalleryProps> = (
               className={`flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-semibold transition ${
                 tab === id
                   ? 'border-[#e3cfa6]/70 bg-[#e3cfa6]/18 text-[#f7f4ee]'
-                  : 'border-white/10 bg-white/5 text-[#cbd5e1] hover:bg-white/10'
+                  : 'border-white/12 bg-white/5 text-[#e2e8f0] hover:bg-white/10'
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
@@ -69,78 +68,76 @@ export const VisualComparisonGallery: React.FC<VisualComparisonGalleryProps> = (
         <div className="mx-auto max-w-5xl space-y-5">
           {tab === 'overview' && (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-base font-bold">全局视觉层级重构：从模板拼接到 Atelier Atlas</h2>
-                  <p className="text-xs text-[#9aa5b6]">
-                    统一地图底图、自适应玻璃表面、底栏交互密度与成就反馈，消除霓虹渐变与视觉竞争。
-                  </p>
+              <div className="rounded-2xl border border-white/12 bg-[#141923] p-5">
+                <h2 className="text-base font-bold text-[#f7f4ee]">独立反方审查与 Round 2 实机整改清单</h2>
+                <p className="mt-1 text-xs leading-relaxed text-[#cbd5e1]">
+                  本页仅记录经过真实截图验证与代码落地的变更，不展示脱离实机的概念示意盒。点击下方按钮可直接进入可旋转/可调参的真实地图实验室。
+                </p>
+
+                <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <div className="rounded-xl border border-emerald-400/25 bg-emerald-500/8 p-4">
+                    <div className="text-xs font-bold text-emerald-200">Round 2 已修复问题</div>
+                    <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-[#e2e8f0]">
+                      <li>· 亮图饱和度降至 0.46，暗图饱和度降至 0.34（显著削弱荧光绿与刺眼黄路）</li>
+                      <li>· 同步更新 3D 塔楼 GLSL 暗夜反演矩阵，避免夜间建筑色彩偏移</li>
+                      <li>· 消除浅色地图上的深色孤儿弹窗、低电量胶囊与死黑速度角标</li>
+                      <li>· 修复暗色模式下「大宇 6」小数字对比度丢失问题</li>
+                      <li>· 为拖尾增加短弧长度渐入（&lt;16px 隐藏，消除硬边三角碎块）</li>
+                      <li>· 3D 实验室「黄昏/清晨」叠加真实大气色温蒙版并移除单视口重复角标</li>
+                    </ul>
+                  </div>
+
+                  <div className="rounded-xl border border-amber-400/25 bg-amber-500/8 p-4">
+                    <div className="text-xs font-bold text-amber-200">仍待长期迭代的已知差距</div>
+                    <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-[#e2e8f0]">
+                      <li>· 高德栅格瓦片仍带原生 POI 图标密度（完全低噪需矢量底图/自托管瓦片）</li>
+                      <li>· 模拟头像目前仍为 Emoji 动物贴纸，建议后续统一定制插画风格</li>
+                      <li>· 窄屏 390px 下多人密集聚集时头像仍可能轻微擦边，需引入聚类避让</li>
+                      <li>· 平安金融中心周边暂无低模白盒体块衬托，仅自身独立立于城市底图</li>
+                    </ul>
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setPreviewDark((d) => !d)}
-                  className="rounded-full border border-white/15 bg-white/8 px-3 py-1.5 text-[11px] font-semibold hover:bg-white/15"
-                >
-                  切换预览：{previewDark ? '曜黑暗图' : '瓷白亮图'}
-                </button>
+
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={onOpenTrailLab}
+                    className="rounded-full border border-[#e3cfa6]/60 bg-[#e3cfa6]/20 px-4 py-2 text-xs font-bold text-[#f7f4ee] hover:bg-[#e3cfa6]/30"
+                  >
+                    打开拖尾实验室（12 真实场景）→
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onOpenLandmarkLab}
+                    className="rounded-full border border-white/20 bg-white/10 px-4 py-2 text-xs font-bold text-[#f7f4ee] hover:bg-white/15"
+                  >
+                    打开 3D 平安金融中心实验室 →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onExit}
+                    className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-[#cbd5e1] hover:bg-white/10"
+                  >
+                    返回主地图查看实效
+                  </button>
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                {/* Before Card */}
-                <div className="rounded-2xl border border-rose-400/25 bg-[#151923] p-4">
-                  <div className="mb-3 flex items-center justify-between">
-                    <span className="rounded-full bg-rose-500/20 px-2.5 py-0.5 text-[10px] font-bold text-rose-200">
-                      BEFORE · 旧版基线
-                    </span>
-                    <span className="text-[10px] text-[#9aa5b6]">风格割裂 / 噪声过高</span>
-                  </div>
-                  <div className="space-y-3 rounded-xl bg-[#f7f4dc] p-4 text-slate-900">
-                    <div className="inline-flex items-center gap-2 rounded-full bg-slate-900/80 px-3 py-1.5 text-xs font-bold text-white shadow-lg">
-                      <span>😎</span><span>我</span><span className="rounded-full bg-white/15 px-1.5 text-[10px]">深圳</span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      <span className="rounded-full border border-pink-400/60 bg-pink-500/40 px-2.5 py-1 text-[10px] font-bold text-white">po图</span>
-                      <span className="rounded-full border border-amber-400/60 bg-amber-500/40 px-2.5 py-1 text-[10px] font-bold text-white">心愿</span>
-                      <span className="rounded-full bg-gradient-to-r from-pink-500 to-amber-500 px-2.5 py-1 text-[10px] font-bold text-white">碰一碰</span>
-                    </div>
-                    <div className="rounded-xl bg-gradient-to-r from-amber-500 via-rose-500 to-fuchsia-600 px-3 py-2 text-[11px] font-black text-white">
-                      🏆 发现隐藏彩蛋！（高饱和弹窗）
-                    </div>
-                  </div>
-                  <ul className="mt-3 space-y-1 text-[11px] text-[#aeb7c4]">
-                    <li>· 亮黄高饱和底图压制人物头像与地标</li>
-                    <li>· 浅色地图上漂浮厚重深灰胶囊，违和感强</li>
-                    <li>· 底栏 8 枚彩虹边框各自抢焦，手机端右缘无渐隐提示</li>
-                  </ul>
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                <div className="rounded-2xl border border-white/12 bg-[#141923] p-4">
+                  <div className="text-[11px] font-semibold text-[#cbd5e1]">拖尾引擎实测帧耗（单人）</div>
+                  <div className="mt-1 text-2xl font-bold tabular-nums text-[#f7f4ee]">0.10–0.30 ms</div>
+                  <div className="mt-1 text-[11px] text-emerald-300">60 FPS · 1 DrawCall · 50–110 verts</div>
                 </div>
-
-                {/* After Card */}
-                <div className="rounded-2xl border border-[#e3cfa6]/45 bg-[#151923] p-4">
-                  <div className="mb-3 flex items-center justify-between">
-                    <span className="rounded-full bg-[#e3cfa6]/20 px-2.5 py-0.5 text-[10px] font-bold text-[#e3cfa6]">
-                      AFTER · Atelier Atlas
-                    </span>
-                    <span className="text-[10px] text-[#9aa5b6]">自适应克制高级感</span>
-                  </div>
-                  <div className={`space-y-3 rounded-xl p-4 transition ${previewDark ? 'zen-theme-dark bg-[#111927]' : 'zen-theme-light bg-[#eceff3]'}`}>
-                    <div className="aa-hud-pill inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-bold">
-                      <span>😎</span><span>我</span><span className="aa-hud-chip-subtle rounded-full px-1.5 text-[10px]">深圳</span>
-                    </div>
-                    <div className="aa-hud-pill inline-flex items-center gap-1 rounded-full p-1 text-[10px] font-semibold">
-                      <span className="rounded-full px-2 py-0.5">回到我</span>
-                      <span className="rounded-full px-2 py-0.5">po图</span>
-                      <span className="rounded-full px-2 py-0.5">心愿</span>
-                      <span className="aa-hud-active rounded-full px-2 py-0.5">气泡</span>
-                    </div>
-                    <div className="rounded-xl border border-[#e3cfa6]/45 bg-[#141821]/92 px-3 py-2 text-[11px] font-bold text-[#f4f1ea]">
-                      <span className="text-[#e3cfa6]">发现隐藏彩蛋</span> · 香槟金箔低调提示卡
-                    </div>
-                  </div>
-                  <ul className="mt-3 space-y-1 text-[11px] text-[#aeb7c4]">
-                    <li>· 地图降低饱和度退居背景层，暗夜绿地告别荧光绿</li>
-                    <li>· 浅图自动切温润瓷白玻璃，暗图切曜黑熏玻璃</li>
-                    <li>· 底栏收束为统一药丸轨 + 移动端左右边缘渐隐提示</li>
-                  </ul>
+                <div className="rounded-2xl border border-white/12 bg-[#141923] p-4">
+                  <div className="text-[11px] font-semibold text-[#cbd5e1]">多角色同屏（3 人）</div>
+                  <div className="mt-1 text-2xl font-bold tabular-nums text-[#f7f4ee]">0.40–1.00 ms</div>
+                  <div className="mt-1 text-[11px] text-emerald-300">60 FPS · 3 DrawCalls · 152–248 verts</div>
+                </div>
+                <div className="rounded-2xl border border-white/12 bg-[#141923] p-4">
+                  <div className="text-[11px] font-semibold text-[#cbd5e1]">独立分支回滚安全</div>
+                  <div className="mt-1 text-lg font-bold text-[#e3cfa6]">feat/overnight-aesthetic-upgrade</div>
+                  <div className="mt-1 text-[11px] text-[#cbd5e1]">未推送远程 · 支持一键切回 main 与 V2 拖尾</div>
                 </div>
               </div>
             </>
@@ -151,8 +148,8 @@ export const VisualComparisonGallery: React.FC<VisualComparisonGalleryProps> = (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-base font-bold">人物移动拖尾：V2 薄膜干涉 → V3.0 Living Motion</h2>
-                  <p className="text-xs text-[#9aa5b6]">
-                    彻底消除灰暗塑料薄膜感，直接绑定头像环主题色；支持在设置中一键回滚对比 V2。
+                  <p className="text-xs text-[#cbd5e1]">
+                    直接绑定头像环主题色并消除塑料薄膜高光；在主地图「设置」内可一键在 V3 与 V2 之间切换对照。
                   </p>
                 </div>
                 <button
@@ -160,7 +157,7 @@ export const VisualComparisonGallery: React.FC<VisualComparisonGalleryProps> = (
                   onClick={onOpenTrailLab}
                   className="rounded-full border border-[#e3cfa6]/60 bg-[#e3cfa6]/20 px-3.5 py-1.5 text-xs font-bold text-[#f7f4ee] hover:bg-[#e3cfa6]/30"
                 >
-                  进入 12 场景实时实验室 →
+                  进入 12 场景实验室 →
                 </button>
               </div>
 
@@ -176,7 +173,7 @@ export const VisualComparisonGallery: React.FC<VisualComparisonGalleryProps> = (
                     className={`rounded-2xl border p-4 ${
                       meta.id === 'living-motion'
                         ? 'border-[#e3cfa6]/60 bg-[#181d29]'
-                        : 'border-white/10 bg-[#141822]'
+                        : 'border-white/12 bg-[#141923]'
                     }`}
                   >
                     <div className="flex items-center justify-between">
@@ -185,9 +182,9 @@ export const VisualComparisonGallery: React.FC<VisualComparisonGalleryProps> = (
                         {score} / 10
                       </span>
                     </div>
-                    <div className="mt-0.5 text-[10px] text-[#9aa5b6]">{meta.referenceNote} · {meta.enName}</div>
-                    <p className="mt-2 text-xs text-[#cbd5e1]">{meta.shortDesc}</p>
-                    <div className="mt-3 text-[10px] font-mono text-emerald-300">实测帧耗：{perf} · 60 FPS</div>
+                    <div className="mt-0.5 text-[11px] text-[#cbd5e1]">{meta.referenceNote} · {meta.enName}</div>
+                    <p className="mt-2 text-xs text-[#e2e8f0]">{meta.shortDesc}</p>
+                    <div className="mt-3 text-[11px] font-mono text-emerald-300">实测帧耗：{perf} · 60 FPS</div>
                   </div>
                 ))}
               </div>
@@ -199,8 +196,8 @@ export const VisualComparisonGallery: React.FC<VisualComparisonGalleryProps> = (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-base font-bold">3D 地标建筑：深圳平安金融中心（599.1 m）</h2>
-                  <p className="text-xs text-[#9aa5b6]">
-                    50% 建筑微缩 · 30% 北欧极简 · 20% 印象光影；新增南广场双层入口雨棚、水景台与拉丝钢倒角高光。
+                  <p className="text-xs text-[#cbd5e1]">
+                    50% 建筑微缩 · 30% 北欧极简 · 20% 印象光影；含南广场双层入口雨棚、水景台、7 道避难带与拉丝钢倒角高光。
                   </p>
                 </div>
                 <button
@@ -214,13 +211,13 @@ export const VisualComparisonGallery: React.FC<VisualComparisonGalleryProps> = (
 
               <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                 {ARCH_STYLE_META.map((m) => (
-                  <div key={m.id} className="rounded-2xl border border-white/10 bg-[#141822] p-4">
+                  <div key={m.id} className="rounded-2xl border border-white/12 bg-[#141923] p-4">
                     <div className="mb-2 flex items-center gap-2">
                       <span className="h-5 w-5 rounded-full border border-white/30" style={{ background: m.swatch }} />
                       <span className="text-sm font-bold">{m.code}. {m.name}</span>
                     </div>
-                    <div className="text-[10px] font-semibold text-[#e3cfa6]">{m.composition}</div>
-                    <p className="mt-1.5 text-xs text-[#cbd5e1]">{m.shortDesc}</p>
+                    <div className="text-[11px] font-semibold text-[#e3cfa6]">{m.composition}</div>
+                    <p className="mt-1.5 text-xs text-[#e2e8f0]">{m.shortDesc}</p>
                   </div>
                 ))}
               </div>
@@ -229,30 +226,30 @@ export const VisualComparisonGallery: React.FC<VisualComparisonGalleryProps> = (
 
           {tab === 'tokens' && (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <div className="rounded-2xl border border-white/10 bg-[#141822] p-4">
-                <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-[#e3cfa6]">人物与拖尾同步主题色</h3>
+              <div className="rounded-2xl border border-white/12 bg-[#141923] p-4">
+                <h3 className="mb-2.5 text-xs font-bold uppercase tracking-wider text-[#e3cfa6]">人物与拖尾同步主题色</h3>
                 <div className="grid grid-cols-2 gap-2">
                   {TRAIL_V3_THEMES.map((t) => (
-                    <div key={t.id} className="flex items-center gap-2 rounded-xl bg-white/5 p-2">
+                    <div key={t.id} className="flex items-center gap-2 rounded-xl bg-white/8 p-2.5">
                       <span
                         className="h-6 w-6 rounded-full"
                         style={{ background: `linear-gradient(135deg, ${t.primaryHex}, ${t.secondaryHex})` }}
                       />
-                      <div className="text-[10px]">
-                        <div className="font-bold">{t.label}</div>
-                        <div className="font-mono text-[#9aa5b6]">{t.primaryHex}</div>
+                      <div className="text-[11px]">
+                        <div className="font-bold text-[#f7f4ee]">{t.label}</div>
+                        <div className="font-mono text-[#cbd5e1]">{t.primaryHex}</div>
                       </div>
                     </div>
                   ))}
                 </div>
               </div>
-              <div className="rounded-2xl border border-white/10 bg-[#141822] p-4">
-                <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-[#e3cfa6]">排版 / 材质 / 动效原则</h3>
-                <ul className="space-y-1.5 text-xs text-[#cbd5e1]">
-                  <li><strong>Surface</strong>：浅底瓷白磨砂 `rgba(255,253,249,0.86)` / 暗底曜黑 `rgba(15,19,28,0.82)`</li>
-                  <li><strong>Numbers</strong>：电量/速度/倒计时统一 `tabular-nums` 等宽数字防抖</li>
-                  <li><strong>Hierarchy</strong>：地图 1 &lt; 迷雾 2 &lt; 拖尾 3 &lt; 3D/地标 4 &lt; 头像 5–12 &lt; UI 30</li>
-                  <li><strong>Motion</strong>：`cubic-bezier(0.22, 1.35, 0.36, 1)` 克制弹簧，无无意义闪烁</li>
+              <div className="rounded-2xl border border-white/12 bg-[#141923] p-4">
+                <h3 className="mb-2.5 text-xs font-bold uppercase tracking-wider text-[#e3cfa6]">核心视觉规范 Tokens</h3>
+                <ul className="space-y-2 text-xs leading-relaxed text-[#e2e8f0]">
+                  <li><strong>Surface</strong>：浅底瓷白磨砂 `rgba(255,253,249,0.90)` / 暗底曜黑 `rgba(15,19,28,0.86)`</li>
+                  <li><strong>Numbers</strong>：电量 / 速度 / 倒计时统一 `tabular-nums` 等宽防抖</li>
+                  <li><strong>Z-Order</strong>：底图 1 &lt; 迷雾 2 &lt; 拖尾 3 &lt; 3D/地标 4 &lt; 头像 5–12 &lt; UI 30</li>
+                  <li><strong>Motion</strong>：`cubic-bezier(0.22, 1.35, 0.36, 1)` 柔和阻尼反馈</li>
                 </ul>
               </div>
             </div>

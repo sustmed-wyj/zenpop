@@ -26,37 +26,44 @@
 }
 
 /* Atelier Atlas: Low-noise editorial cartography calibration */
+/* Low saturation pulls yellow highways & acid-green parks gracefully behind social avatars */
 .zen-map-dark .maplibregl-canvas {
-  filter: invert(0.92) hue-rotate(196deg) saturate(0.72) brightness(0.84) contrast(1.08);
+  filter: invert(0.93) hue-rotate(198deg) saturate(0.34) brightness(0.82) contrast(1.08);
 }
 
 .zen-map-vivid .maplibregl-canvas {
-  filter: saturate(0.68) contrast(0.95) brightness(1.03);
+  filter: saturate(0.46) contrast(0.92) brightness(1.02);
 }
 
 /* Adaptive Porcelain (Light) / Smoked Obsidian (Dark) semantic tokens */
 .zen-theme-light {
-  --aa-pill-bg: rgba(255, 253, 249, 0.86);
-  --aa-pill-border: rgba(15, 23, 42, 0.09);
-  --aa-pill-shadow: 0 8px 22px rgba(15, 23, 42, 0.09), 0 1px 2px rgba(15, 23, 42, 0.05);
+  --aa-pill-bg: rgba(255, 253, 249, 0.90);
+  --aa-pill-border: rgba(15, 23, 42, 0.14);
+  --aa-pill-shadow: 0 8px 22px rgba(15, 23, 42, 0.12), 0 1px 2px rgba(15, 23, 42, 0.08);
   --aa-text-primary: #141923;
-  --aa-text-secondary: #526074;
-  --aa-chip-subtle-bg: rgba(15, 23, 42, 0.06);
-  --aa-accent-bg: rgba(79, 70, 229, 0.12);
-  --aa-accent-border: rgba(79, 70, 229, 0.36);
-  --aa-accent-text: #3730a3;
+  --aa-text-secondary: #475569;
+  --aa-chip-subtle-bg: rgba(15, 23, 42, 0.07);
+  --aa-accent-bg: rgba(79, 70, 229, 0.13);
+  --aa-accent-border: rgba(79, 70, 229, 0.40);
+  --aa-accent-text: #312e81;
+  --aa-speed-bg: rgba(255, 253, 249, 0.95);
+  --aa-speed-text: #141923;
+  --aa-speed-border: rgba(15, 23, 42, 0.22);
 }
 
 .zen-theme-dark {
-  --aa-pill-bg: rgba(15, 19, 28, 0.82);
-  --aa-pill-border: rgba(255, 255, 255, 0.12);
-  --aa-pill-shadow: 0 12px 30px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --aa-pill-bg: rgba(15, 19, 28, 0.86);
+  --aa-pill-border: rgba(255, 255, 255, 0.18);
+  --aa-pill-shadow: 0 12px 30px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   --aa-text-primary: #f4f1ea;
-  --aa-text-secondary: #9aa5b6;
-  --aa-chip-subtle-bg: rgba(255, 255, 255, 0.11);
-  --aa-accent-bg: rgba(223, 211, 190, 0.16);
-  --aa-accent-border: rgba(223, 211, 190, 0.44);
-  --aa-accent-text: #f4f1ea;
+  --aa-text-secondary: #a8b3c2;
+  --aa-chip-subtle-bg: rgba(255, 255, 255, 0.12);
+  --aa-accent-bg: rgba(223, 211, 190, 0.18);
+  --aa-accent-border: rgba(223, 211, 190, 0.50);
+  --aa-accent-text: #f7f4ee;
+  --aa-speed-bg: rgba(34, 42, 60, 0.95);
+  --aa-speed-text: #f7f4ee;
+  --aa-speed-border: rgba(255, 255, 255, 0.36);
 }
 
 /* Fog canvas sits above map tiles (z=1) and below trails (z=3) & HTML markers (z=5) */
@@ -104,12 +111,12 @@
 }
 
 .maplibregl-ctrl-attrib {
-  font-size: 9px !important;
-  background: rgba(15, 23, 42, 0.45) !important;
-  color: rgba(255, 255, 255, 0.65) !important;
+  font-size: 8px !important;
+  background: rgba(15, 23, 42, 0.28) !important;
+  color: rgba(255, 255, 255, 0.72) !important;
   border-radius: 999px !important;
-  padding: 1px 6px !important;
-  margin: 0 8px 4px 0 !important;
+  padding: 1px 5px !important;
+  margin: 0 6px 86px 0 !important;
 }
 
 .maplibregl-ctrl-attrib a {
@@ -153,8 +160,8 @@
 }
 
 .aa-dock-fade {
-  -webkit-mask-image: linear-gradient(to right, transparent 0px, black 14px, black calc(100% - 18px), transparent 100%);
-  mask-image: linear-gradient(to right, transparent 0px, black 14px, black calc(100% - 18px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0px, black 10px, black calc(100% - 36px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0px, black 10px, black calc(100% - 36px), transparent 100%);
 }
 
 .glass-card {
@@ -383,14 +390,15 @@
   position: absolute;
   top: -28px;
   white-space: nowrap;
-  background: rgba(15, 23, 42, 0.9);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 600;
+  background: var(--aa-pill-bg, rgba(15, 19, 28, 0.90));
+  color: var(--aa-text-primary, #f4f1ea);
+  backdrop-filter: blur(12px);
+  font-size: 10px;
+  font-weight: 700;
   padding: 2px 8px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--aa-pill-border, rgba(255, 255, 255, 0.22));
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.20);
   pointer-events: none;
 }
 
@@ -400,28 +408,29 @@
   bottom: -2px;
   font-size: 9px;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   padding: 1px 4px;
   border-radius: 999px;
   color: #fff;
-  border: 1.5px solid #0f172a;
+  border: 1.5px solid #ffffff;
   line-height: 1.1;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.26);
 }
 
 .zen-speed-badge {
   position: absolute;
-  left: -9px;
+  left: -10px;
   top: -5px;
   font-size: 9px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   padding: 1px 5px;
   border-radius: 999px;
-  background: rgba(20, 24, 33, 0.90);
-  color: #f4f1ea;
-  border: 1px solid rgba(255, 255, 255, 0.26);
+  background: var(--aa-speed-bg, rgba(34, 42, 60, 0.95));
+  color: var(--aa-speed-text, #f4f1ea);
+  border: 1px solid var(--aa-speed-border, rgba(255, 255, 255, 0.34));
   white-space: nowrap;
-  box-shadow: 0 3px 8px rgba(15, 23, 42, 0.32);
+  box-shadow: 0 3px 8px rgba(15, 23, 42, 0.26);
 }
 
 .zen-ground-dot {
