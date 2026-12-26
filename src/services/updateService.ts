@@ -1,4 +1,4 @@
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '1.3.0';
 export const DEFAULT_APK_URL =
   'https://github.com/sustmed-wyj/zenpop/releases/latest/download/ZenPop.apk';
 const VERSION_MANIFEST_URL = 'https://sustmed-wyj.github.io/zenpop/version.json';

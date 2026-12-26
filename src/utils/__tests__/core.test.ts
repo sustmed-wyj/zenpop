@@ -17,6 +17,7 @@ import { shouldAcceptGpsReading } from '../gpsFilter';
 import { buildAmapNavUrls, buildAmapSearchUrls } from '../amapLinks';
 import { parseBackup, serializeBackup } from '../backup';
 import { compareVersions } from '../../services/updateService';
+import { computeCountdownDays, mergeCoupleRoomState, pickNearestCountdown } from '../roomState';
 import { DEFAULT_PRIVACY_SETTINGS, resolveVisibleLocation } from '../privacy';
 import { buildInviteUrl, decodeInviteCode, encodeInviteCode } from '../invite';
 import { buildIosShortcutGuide } from '../iosShortcut';
@@ -582,5 +583,76 @@ describe('GPS filter, Amap URLs, backup & version compare', () => {
     expect(compareVersions('v1.2.0', '1.2.0')).toBe(0);
     expect(compareVersions('1.2.0', '1.3.0')).toBe(-1);
     expect(compareVersions('1.10.0', '1.2.0')).toBe(1);
+  });
+});
+
+describe('countdowns & couple room state merge', () => {
+  it('computes countdown days including today and annual rollover', () => {
+    const now = new Date(2026, 11, 27, 10, 0).getTime();
+    expect(computeCountdownDays({ id: '1', title: '今天', date: '2026-12-27', emoji: '🎉' }, now)).toBe(0);
+    expect(computeCountdownDays({ id: '2', title: '元旦', date: '2027-01-01', emoji: '✨' }, now)).toBe(5);
+    expect(computeCountdownDays({ id: '3', title: '过去', date: '2026-12-01', emoji: '📅' }, now)).toBeNull();
+    // Annual birthday already passed in 2026 -> rolls over to 2027-05-01
+    const rolled = computeCountdownDays(
+      { id: '4', title: '生日', date: '2000-05-01', emoji: '🎂', annual: true },
+      now,
+    );
+    expect(rolled).toBeGreaterThan(100);
+    expect(rolled).toBeLessThan(130);
+
+    const nearest = pickNearestCountdown(
+      [
+        { id: 'a', title: '旅行', date: '2027-02-01', emoji: '✈️' },
+        { id: 'b', title: '见面', date: '2026-12-30', emoji: '💕' },
+      ],
+      now,
+    );
+    expect(nearest?.event.id).toBe('b');
+    expect(nearest?.daysLeft).toBe(3);
+  });
+
+  it('merges local and remote CoupleRoomState idempotently', () => {
+    const local = {
+      anniversaryDate: null,
+      countdowns: [{ id: 'c1', title: '见面', date: '2027-01-01', emoji: '💕' }],
+      bumpMemories: [],
+      hangoutHistory: [],
+      visitedCities: [
+        {
+          cityId: 'shanghai',
+          cityName: '上海',
+          province: '上海',
+          emoji: '🌆',
+          visitedByMe: true,
+          visitedByPartner: false,
+          firstVisitedAtMs: 1000,
+        },
+      ],
+      updatedAtMs: 1000,
+    };
+    const remote = {
+      anniversaryDate: '2025-12-27',
+      countdowns: [{ id: 'c2', title: '生日', date: '2000-05-01', emoji: '🎂', annual: true }],
+      bumpMemories: [],
+      hangoutHistory: [],
+      visitedCities: [
+        {
+          cityId: 'shanghai',
+          cityName: '上海',
+          province: '上海',
+          emoji: '🌆',
+          visitedByMe: false,
+          visitedByPartner: true,
+          firstVisitedAtMs: 500,
+        },
+      ],
+      updatedAtMs: 2000,
+    };
+    const merged = mergeCoupleRoomState(local, remote);
+    expect(merged.anniversaryDate).toBe('2025-12-27');
+    expect(merged.countdowns).toHaveLength(2);
+    expect(merged.visitedCities[0].visitedByMe).toBe(true);
+    expect(merged.visitedCities[0].visitedByPartner).toBe(true);
+    expect(merged.visitedCities[0].firstVisitedAtMs).toBe(500);
   });
 });

@@ -237,6 +237,14 @@ export interface BumpMemory {
   timestampMs: number;
 }
 
+export interface PhotoComment {
+  id: string;
+  authorId: string;
+  authorName: string;
+  text: string;
+  createdAtMs: number;
+}
+
 export interface PhotoMoment {
   id: string;
   roomCode: string;
@@ -249,6 +257,7 @@ export interface PhotoMoment {
   coord: LatLng;
   placeName: string;
   likes: number;
+  comments?: PhotoComment[];
   createdAtMs: number;
 }
 
@@ -312,4 +321,21 @@ export interface VisitedCityRecord {
   visitedByMe: boolean;
   visitedByPartner: boolean;
   firstVisitedAtMs: number;
+}
+
+export interface CountdownEvent {
+  id: string;
+  title: string;
+  date: string; // YYYY-MM-DD
+  emoji: string;
+  annual?: boolean;
+}
+
+export interface CoupleRoomState {
+  anniversaryDate: string | null;
+  countdowns: CountdownEvent[];
+  bumpMemories: BumpMemory[];
+  hangoutHistory: HangoutSession[];
+  visitedCities: VisitedCityRecord[];
+  updatedAtMs: number;
 }

@@ -160,3 +160,29 @@ alter table public.couple_wishlist enable row level security;
 drop policy if exists "allow room read write wishlist" on public.couple_wishlist;
 create policy "allow room read write wishlist"
   on public.couple_wishlist for all using (true) with check (true);
+
+-- 兼容旧版 photo_moments 补齐留言列
+alter table public.photo_moments add column if not exists comments jsonb not null default '[]'::jsonb;
+
+-- 可选：情侣房间共享状态表（纪念日、倒数日、碰一碰回忆、同框历史、共同城市图鉴，换机/清缓存永不丢）
+create table if not exists public.couple_room_state (
+  room_code text primary key,
+  anniversary_date text,
+  countdowns jsonb not null default '[]'::jsonb,
+  bump_memories jsonb not null default '[]'::jsonb,
+  hangout_history jsonb not null default '[]'::jsonb,
+  visited_cities jsonb not null default '[]'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+do $$
+begin
+  alter publication supabase_realtime add table public.couple_room_state;
+exception when duplicate_object then null;
+end $$;
+
+alter table public.couple_room_state enable row level security;
+
+drop policy if exists "allow room read write room state" on public.couple_room_state;
+create policy "allow room read write room state"
+  on public.couple_room_state for all using (true) with check (true);

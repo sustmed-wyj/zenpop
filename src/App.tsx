@@ -26,6 +26,8 @@ import type {
   BumpMemory,
   ChatMessage,
   CityPreset,
+  CountdownEvent,
+  CoupleRoomState,
   CoupleSettings,
   DailyInteractionStats,
   EmojiParticle,
@@ -37,6 +39,7 @@ import type {
   MapStyleId,
   MidpointTarget,
   MoodStickerId,
+  PhotoComment,
   PhotoMoment,
   PingWave,
   PrivacyMode,
@@ -72,6 +75,7 @@ import { mergeVisitedCity } from './utils/cities';
 import { isTrackWorthyAccuracy, shouldAcceptGpsReading } from './utils/gpsFilter';
 import { parseBackup, serializeBackup } from './utils/backup';
 import { checkForAppUpdate } from './services/updateService';
+import { mergeCoupleRoomState, pickNearestCountdown } from './utils/roomState';
 import {
   type SecretAchievementDef,
   unlockAchievementIfNew,
@@ -133,6 +137,8 @@ const STORAGE_KEYS = {
   wishlistPins: 'zenpop:wishlistPins',
   visitedCities: 'zenpop:visitedCities',
   hangoutHistory: 'zenpop:hangoutHistory',
+  countdowns: 'zenpop:countdowns',
+  autoDayNightMap: 'zenpop:autoDayNightMap',
 };
 
 function loadTabProfile(): UserProfile | null {
@@ -255,9 +261,21 @@ export function App() {
   const [showHeartbeatModal, setShowHeartbeatModal] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateStatusText, setUpdateStatusText] = useState<string | null>(null);
+  const [countdowns, setCountdowns] = useState<CountdownEvent[]>([]);
+  const [autoDayNightMap, setAutoDayNightMap] = useState(false);
   const lastPeekSentRef = useRef<Record<string, number>>({});
   const heartbeatSeqRef = useRef(1);
   const lastGoodGpsRef = useRef<{ coord: LatLng; timestampMs: number } | null>(null);
+  const suppressRoomPublishRef = useRef(false);
+  const roomStateHydratedRef = useRef(false);
+  const latestRoomStateRef = useRef<CoupleRoomState>({
+    anniversaryDate: null,
+    countdowns: [],
+    bumpMemories: [],
+    hangoutHistory: [],
+    visitedCities: [],
+    updatedAtMs: 0,
+  });
 
   const [playbackActive, setPlaybackActive] = useState(false);
   const [playbackIndex, setPlaybackIndex] = useState(0);
@@ -425,6 +443,8 @@ export function App() {
         storedWishlist,
         storedCities,
         storedHangouts,
+        storedCountdowns,
+        storedAutoDayNight,
       ] = await Promise.all([
         loadJson<string | null>(STORAGE_KEYS.cityId, null),
         loadJson<MapStyleId | null>(STORAGE_KEYS.mapStyle, null),
@@ -449,8 +469,13 @@ export function App() {
         loadJson<WishlistPin[] | null>(STORAGE_KEYS.wishlistPins, null),
         loadJson<VisitedCityRecord[] | null>(STORAGE_KEYS.visitedCities, null),
         loadJson<HangoutSession[] | null>(STORAGE_KEYS.hangoutHistory, null),
+        loadJson<CountdownEvent[] | null>(STORAGE_KEYS.countdowns, null),
+        loadJson<boolean>(STORAGE_KEYS.autoDayNightMap, false),
       ]);
       if (!alive) return;
+      if (storedCountdowns && Array.isArray(storedCountdowns)) setCountdowns(storedCountdowns);
+      setAutoDayNightMap(Boolean(storedAutoDayNight));
+      roomStateHydratedRef.current = true;
       if (storedWishlist && Array.isArray(storedWishlist)) setWishlistPins(storedWishlist);
       if (storedCities && Array.isArray(storedCities)) {
         setVisitedCities((cur) => {
@@ -679,6 +704,51 @@ export function App() {
   useEffect(() => {
     saveJson(STORAGE_KEYS.hangoutHistory, hangoutHistory.slice(0, 40));
   }, [hangoutHistory]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.countdowns, countdowns);
+  }, [countdowns]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.autoDayNightMap, autoDayNightMap);
+  }, [autoDayNightMap]);
+
+  // Keep latest room state snapshot updated for safe merging
+  latestRoomStateRef.current = {
+    anniversaryDate: coupleSettings.anniversaryDate,
+    countdowns,
+    bumpMemories,
+    hangoutHistory,
+    visitedCities,
+    updatedAtMs: Date.now(),
+  };
+
+  // Debounced sync of shared couple room state (anniversary, countdowns, memories, cities)
+  useEffect(() => {
+    if (!roomStateHydratedRef.current) return;
+    if (!syncConfig.enabled || syncConfig.transport === 'off' || !syncConfig.roomCode.trim()) return;
+    if (suppressRoomPublishRef.current) return;
+    const t = window.setTimeout(() => {
+      syncClientRef.current?.publishRoomState(latestRoomStateRef.current).catch(() => undefined);
+    }, 900);
+    return () => window.clearTimeout(t);
+  }, [
+    coupleSettings.anniversaryDate,
+    countdowns,
+    bumpMemories,
+    hangoutHistory,
+    visitedCities,
+    syncConfig.enabled,
+    syncConfig.transport,
+    syncConfig.roomCode,
+  ]);
+
+  // Automatic sunrise/sunset map theme switching driven by live weather isDay
+  useEffect(() => {
+    if (!autoDayNightMap || !myWeather) return;
+    const desired: MapStyleId = myWeather.isDay ? 'amap-vivid' : 'amap-dark';
+    setMapStyle((cur) => (cur === desired ? cur : desired));
+  }, [autoDayNightMap, myWeather?.isDay]);
 
   // Automatically record visited Chinese cities for me
   useEffect(() => {
@@ -921,6 +991,39 @@ export function App() {
         );
         setActivePhoto((cur) => (cur && cur.id === photoId ? { ...cur, likes: cur.likes + 1 } : cur));
         showToast(`❤️ ${fromName} 赞了你的照片`);
+      },
+      onPhotoDelete: (photoId) => {
+        setPhotoMoments((prev) => prev.filter((p) => p.id !== photoId));
+        setActivePhoto((cur) => (cur && cur.id === photoId ? null : cur));
+      },
+      onPhotoComment: (photoId, comment) => {
+        setPhotoMoments((prev) =>
+          prev.map((p) => {
+            if (p.id !== photoId) return p;
+            const list = p.comments ?? [];
+            if (list.some((c) => c.id === comment.id)) return p;
+            return { ...p, comments: [...list, comment] };
+          }),
+        );
+        setActivePhoto((cur) => {
+          if (!cur || cur.id !== photoId) return cur;
+          const list = cur.comments ?? [];
+          if (list.some((c) => c.id === comment.id)) return cur;
+          return { ...cur, comments: [...list, comment] };
+        });
+        showToast(`💬 ${comment.authorName} 留言：${comment.text}`);
+      },
+      onRoomStateSync: (remote) => {
+        const merged = mergeCoupleRoomState(latestRoomStateRef.current, remote);
+        suppressRoomPublishRef.current = true;
+        setCoupleSettings({ anniversaryDate: merged.anniversaryDate });
+        setCountdowns(merged.countdowns);
+        setBumpMemories(merged.bumpMemories);
+        setHangoutHistory(merged.hangoutHistory);
+        setVisitedCities(merged.visitedCities);
+        window.setTimeout(() => {
+          suppressRoomPublishRef.current = false;
+        }, 1200);
       },
       onHistoryLoaded: (msgs, photos) => {
         if (msgs.length > 0) {
@@ -1865,6 +1968,7 @@ export function App() {
   const handleExportBackup = useCallback(() => {
     const json = serializeBackup({
       coupleSettings,
+      countdowns,
       fogCells,
       savedPlaces,
       bumpMemories,
@@ -1886,6 +1990,7 @@ export function App() {
     showToast('回忆备份已导出 💾');
   }, [
     coupleSettings,
+    countdowns,
     fogCells,
     savedPlaces,
     bumpMemories,
@@ -1905,6 +2010,7 @@ export function App() {
         return;
       }
       if (data.coupleSettings.anniversaryDate) setCoupleSettings(data.coupleSettings);
+      if (data.countdowns && data.countdowns.length > 0) setCountdowns(data.countdowns);
       if (Object.keys(data.fogCells).length > 0) setFogCells(data.fogCells);
       if (data.savedPlaces.length > 0) setSavedPlaces(data.savedPlaces);
       if (data.bumpMemories.length > 0) setBumpMemories(data.bumpMemories);
@@ -1954,6 +2060,16 @@ export function App() {
     () => computeDaysTogether(coupleSettings.anniversaryDate),
     [coupleSettings.anniversaryDate],
   );
+
+  const nearestCountdown = useMemo(() => {
+    const picked = pickNearestCountdown(countdowns);
+    if (!picked) return null;
+    return {
+      title: picked.event.title,
+      emoji: picked.event.emoji,
+      daysLeft: picked.daysLeft,
+    };
+  }, [countdowns]);
 
   const replayCoord: LatLng | null =
     playbackActive && todayTrack.length >= 2
@@ -2048,6 +2164,57 @@ export function App() {
     [user.name],
   );
 
+  const handleDeletePhoto = useCallback(
+    (moment: PhotoMoment) => {
+      setPhotoMoments((prev) => prev.filter((p) => p.id !== moment.id));
+      setActivePhoto((cur) => (cur && cur.id === moment.id ? null : cur));
+      showToast('已删除照片 🗑️');
+      syncClientRef.current?.deletePhotoMoment(moment.id).catch(() => undefined);
+    },
+    [showToast],
+  );
+
+  const handleCommentPhoto = useCallback(
+    (moment: PhotoMoment, text: string) => {
+      const comment: PhotoComment = {
+        id: `cm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        authorId: user.id,
+        authorName: user.name,
+        text,
+        createdAtMs: Date.now(),
+      };
+      const nextComments = [...(moment.comments ?? []), comment];
+      setPhotoMoments((prev) =>
+        prev.map((p) => (p.id === moment.id ? { ...p, comments: nextComments } : p)),
+      );
+      setActivePhoto((cur) => (cur && cur.id === moment.id ? { ...cur, comments: nextComments } : cur));
+      playPop(5);
+      syncClientRef.current?.commentPhotoMoment(moment.id, nextComments, comment).catch(() => undefined);
+    },
+    [user.id, user.name],
+  );
+
+  const handleAddCountdown = useCallback(
+    (ev: Omit<CountdownEvent, 'id'>) => {
+      const item: CountdownEvent = {
+        id: `cd_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
+        ...ev,
+      };
+      setCountdowns((prev) => [...prev, item]);
+      playPop(5);
+      showToast(`已添加倒数日：${item.emoji} ${item.title}`);
+    },
+    [showToast],
+  );
+
+  const handleDeleteCountdown = useCallback(
+    (id: string) => {
+      setCountdowns((prev) => prev.filter((c) => c.id !== id));
+      showToast('已删除倒数日');
+    },
+    [showToast],
+  );
+
   return (
     <div className={`relative h-full w-full overflow-hidden bg-slate-950 ${shaking ? 'zen-shake' : ''}`}>
       <ZenMap
@@ -2101,6 +2268,7 @@ export function App() {
         bgActive={bgEnabled}
         weather={myWeather}
         daysTogether={daysTogether}
+        nearestCountdown={nearestCountdown}
         activeHangout={
           activeHangout
             ? { friendName: activeHangout.friendName, startedAtMs: activeHangout.startedAtMs }
@@ -2329,6 +2497,11 @@ export function App() {
           setGeofenceAlertsEnabled(next);
           showToast(next ? '已开启安全到达 / 靠近提醒 🔔' : '已关闭电子围栏提醒');
         }}
+        autoDayNightMap={autoDayNightMap}
+        onToggleAutoDayNightMap={(next) => {
+          setAutoDayNightMap(next);
+          showToast(next ? '已开启昼夜自动切地图 🌇' : '已关闭昼夜自动切地图');
+        }}
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}
         onCheckUpdate={handleCheckUpdate}
@@ -2399,8 +2572,11 @@ export function App() {
 
       <PhotoLightbox
         moment={activePhoto}
+        currentUserId={user.id}
         onClose={() => setActivePhoto(null)}
         onLike={handleLikePhoto}
+        onDelete={handleDeletePhoto}
+        onComment={handleCommentPhoto}
         onFlyTo={(m) => flyTo(m.coord, 16.5)}
       />
 
@@ -2409,6 +2585,7 @@ export function App() {
         meName={user.name}
         partnerName={selectedFriend?.name ?? realFriends[0]?.name ?? friends[0]?.name ?? 'TA'}
         coupleSettings={coupleSettings}
+        countdowns={countdowns}
         bumpMemories={bumpMemories}
         hangoutHistory={hangoutHistory}
         todayTrack={todayTrack}
@@ -2425,6 +2602,8 @@ export function App() {
             showToast('恋爱纪念日已保存 💕');
           }
         }}
+        onAddCountdown={handleAddCountdown}
+        onDeleteCountdown={handleDeleteCountdown}
         onStartPlayback={() => {
           setPlaybackIndex(0);
           setPlaybackActive(true);

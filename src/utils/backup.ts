@@ -1,5 +1,6 @@
 import type {
   BumpMemory,
+  CountdownEvent,
   CoupleSettings,
   FogCell,
   HangoutSession,
@@ -15,6 +16,7 @@ export interface ZenPopBackupData {
   version: 1;
   exportedAtMs: number;
   coupleSettings: CoupleSettings;
+  countdowns?: CountdownEvent[];
   fogCells: Record<string, FogCell>;
   savedPlaces: SavedPlace[];
   bumpMemories: BumpMemory[];
@@ -51,6 +53,7 @@ export function parseBackup(rawText: string): ZenPopBackupData | null {
         parsed.coupleSettings && typeof parsed.coupleSettings === 'object'
           ? { anniversaryDate: parsed.coupleSettings.anniversaryDate ?? null }
           : { anniversaryDate: null },
+      countdowns: Array.isArray(parsed.countdowns) ? parsed.countdowns : [],
       fogCells:
         parsed.fogCells && typeof parsed.fogCells === 'object' && !Array.isArray(parsed.fogCells)
           ? parsed.fogCells

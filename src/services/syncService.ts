@@ -1,10 +1,12 @@
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js';
 import type {
   ChatMessage,
+  CoupleRoomState,
   Friend,
   IncomingReaction,
   LatLng,
   MoodStickerId,
+  PhotoComment,
   PhotoMoment,
   PrivacyMode,
   PrivacySettings,
@@ -257,10 +259,13 @@ export interface RealtimeCallbacks {
   onIncomingChat?: (msg: ChatMessage) => void;
   onIncomingPhoto?: (moment: PhotoMoment) => void;
   onPhotoLike?: (photoId: string, fromName: string) => void;
+  onPhotoDelete?: (photoId: string) => void;
+  onPhotoComment?: (photoId: string, comment: PhotoComment) => void;
   onHistoryLoaded?: (messages: ChatMessage[], photos: PhotoMoment[]) => void;
   onWishlistUpsert?: (pin: WishlistPin) => void;
   onWishlistDelete?: (pinId: string) => void;
   onWishlistLoaded?: (pins: WishlistPin[]) => void;
+  onRoomStateSync?: (state: CoupleRoomState) => void;
   onRequestSelfBroadcast: () => void;
   onStatusChange?: (connected: boolean, detail?: string) => void;
 }
@@ -272,8 +277,11 @@ type LocalRoomMessage =
   | { type: 'chat'; msg: ChatMessage }
   | { type: 'photo'; moment: PhotoMoment }
   | { type: 'photo_like'; photoId: string; fromUserId: string; fromName: string }
+  | { type: 'photo_delete'; photoId: string; fromUserId: string }
+  | { type: 'photo_comment'; photoId: string; comment: PhotoComment; fromUserId: string }
   | { type: 'wishlist_upsert'; pin: WishlistPin; fromUserId: string }
   | { type: 'wishlist_delete'; pinId: string; fromUserId: string }
+  | { type: 'room_state'; state: CoupleRoomState; fromUserId: string }
   | { type: 'bye'; fromUserId: string };
 
 /**
@@ -292,6 +300,7 @@ export class RealtimeSyncClient {
   private callbacks: RealtimeCallbacks;
   private closed = false;
   private channelSubscribed = false;
+  private moodColumnSupported = true;
 
   constructor(config: SyncConfig, myUserId: string, callbacks: RealtimeCallbacks) {
     this.config = config;
@@ -331,10 +340,16 @@ export class RealtimeSyncClient {
           this.callbacks.onIncomingPhoto?.(msg.moment);
         } else if (msg.type === 'photo_like' && msg.fromUserId !== this.myUserId) {
           this.callbacks.onPhotoLike?.(msg.photoId, msg.fromName);
+        } else if (msg.type === 'photo_delete' && msg.fromUserId !== this.myUserId) {
+          this.callbacks.onPhotoDelete?.(msg.photoId);
+        } else if (msg.type === 'photo_comment' && msg.fromUserId !== this.myUserId) {
+          this.callbacks.onPhotoComment?.(msg.photoId, msg.comment);
         } else if (msg.type === 'wishlist_upsert' && msg.fromUserId !== this.myUserId) {
           this.callbacks.onWishlistUpsert?.(msg.pin);
         } else if (msg.type === 'wishlist_delete' && msg.fromUserId !== this.myUserId) {
           this.callbacks.onWishlistDelete?.(msg.pinId);
+        } else if (msg.type === 'room_state' && msg.fromUserId !== this.myUserId) {
+          this.callbacks.onRoomStateSync?.(msg.state);
         } else if (msg.type === 'bye' && msg.fromUserId !== this.myUserId) {
           this.peers.delete(msg.fromUserId);
           this.emitPeers();
@@ -421,6 +436,20 @@ export class RealtimeSyncClient {
             this.callbacks.onPhotoLike?.(d.photoId, d.fromName || '好友');
           }
         })
+        .on('broadcast', { event: 'photo_delete' }, ({ payload }) => {
+          if (this.closed || !payload) return;
+          const d = payload as { photoId?: string; fromUserId?: string };
+          if (d.photoId && d.fromUserId !== this.myUserId) {
+            this.callbacks.onPhotoDelete?.(d.photoId);
+          }
+        })
+        .on('broadcast', { event: 'photo_comment' }, ({ payload }) => {
+          if (this.closed || !payload) return;
+          const d = payload as { photoId?: string; comment?: PhotoComment; fromUserId?: string };
+          if (d.photoId && d.comment && d.fromUserId !== this.myUserId) {
+            this.callbacks.onPhotoComment?.(d.photoId, d.comment);
+          }
+        })
         .on('broadcast', { event: 'wishlist_upsert' }, ({ payload }) => {
           if (this.closed || !payload) return;
           const d = payload as { pin?: WishlistPin; fromUserId?: string };
@@ -433,6 +462,13 @@ export class RealtimeSyncClient {
           const d = payload as { pinId?: string; fromUserId?: string };
           if (d.pinId && d.fromUserId !== this.myUserId) {
             this.callbacks.onWishlistDelete?.(d.pinId);
+          }
+        })
+        .on('broadcast', { event: 'room_state' }, ({ payload }) => {
+          if (this.closed || !payload) return;
+          const d = payload as { state?: CoupleRoomState; fromUserId?: string };
+          if (d.state && d.fromUserId !== this.myUserId) {
+            this.callbacks.onRoomStateSync?.(d.state);
           }
         })
         .subscribe((status) => {
@@ -555,36 +591,44 @@ export class RealtimeSyncClient {
       }
 
       if (persistToDb && this.supabase) {
-        await this.supabase
+        const basePayload: Record<string, unknown> = {
+          room_code: normalized.roomCode,
+          user_id: normalized.userId,
+          display_name: normalized.displayName,
+          emoji: normalized.emoji,
+          avatar_url: normalized.avatarUrl,
+          color_from: normalized.colorFrom,
+          color_to: normalized.colorTo,
+          lat: normalized.coord.lat,
+          lng: normalized.coord.lng,
+          speed_kmh: normalized.speedKmh,
+          battery: normalized.battery === null ? -1 : normalized.battery,
+          is_charging: normalized.isCharging,
+          privacy_mode: normalized.privacyMode,
+          blur_radius_m: Math.round(normalized.blurRadiusMeters),
+          place_name: normalized.placeName,
+          place_emoji: normalized.placeEmoji,
+          status_bubble: normalized.statusBubble || null,
+          status_bubble_expires_at: normalized.statusBubbleExpiresAt
+            ? new Date(normalized.statusBubbleExpiresAt).toISOString()
+            : null,
+          stay_start_at: new Date(normalized.stayStartMs).toISOString(),
+          updated_at: new Date(normalized.updatedAtMs).toISOString(),
+        };
+        const withMood = this.moodColumnSupported
+          ? { ...basePayload, mood_sticker: normalized.moodSticker ?? null }
+          : basePayload;
+        const res = await this.supabase
           .from('user_locations')
-          .upsert(
-            {
-              room_code: normalized.roomCode,
-              user_id: normalized.userId,
-              display_name: normalized.displayName,
-              emoji: normalized.emoji,
-              avatar_url: normalized.avatarUrl,
-              color_from: normalized.colorFrom,
-              color_to: normalized.colorTo,
-              lat: normalized.coord.lat,
-              lng: normalized.coord.lng,
-              speed_kmh: normalized.speedKmh,
-              battery: normalized.battery === null ? -1 : normalized.battery,
-              is_charging: normalized.isCharging,
-              privacy_mode: normalized.privacyMode,
-              blur_radius_m: Math.round(normalized.blurRadiusMeters),
-              place_name: normalized.placeName,
-              place_emoji: normalized.placeEmoji,
-              status_bubble: normalized.statusBubble || null,
-              status_bubble_expires_at: normalized.statusBubbleExpiresAt
-                ? new Date(normalized.statusBubbleExpiresAt).toISOString()
-                : null,
-              stay_start_at: new Date(normalized.stayStartMs).toISOString(),
-              updated_at: new Date(normalized.updatedAtMs).toISOString(),
-            },
-            { onConflict: 'room_code,user_id' },
-          )
-          .then(() => undefined, () => undefined);
+          .upsert(withMood, { onConflict: 'room_code,user_id' });
+        if (res.error && this.moodColumnSupported && /mood_sticker/i.test(res.error.message || '')) {
+          // Graceful fallback until user runs updated schema.sql
+          this.moodColumnSupported = false;
+          await this.supabase
+            .from('user_locations')
+            .upsert(basePayload, { onConflict: 'room_code,user_id' })
+            .then(() => undefined, () => undefined);
+        }
       }
     }
   }
@@ -681,6 +725,7 @@ export class RealtimeSyncClient {
             coord: { lat: Number(r.lat), lng: Number(r.lng) },
             placeName: String(r.place_name || ''),
             likes: Number(r.likes || 0),
+            comments: Array.isArray(r.comments) ? (r.comments as PhotoComment[]) : [],
             createdAtMs: Date.parse(r.created_at) || Date.now(),
           });
         }
@@ -715,6 +760,28 @@ export class RealtimeSyncClient {
             visitedAtMs: r.visited_at ? Date.parse(r.visited_at) : null,
           }));
           this.callbacks.onWishlistLoaded(pins);
+        }
+      } catch {
+        // Optional table may not exist yet
+      }
+    }
+
+    if (this.callbacks.onRoomStateSync) {
+      try {
+        const { data: stateRow } = await this.supabase
+          .from('couple_room_state')
+          .select('*')
+          .eq('room_code', room)
+          .maybeSingle();
+        if (!this.closed && stateRow) {
+          this.callbacks.onRoomStateSync({
+            anniversaryDate: stateRow.anniversary_date ?? null,
+            countdowns: Array.isArray(stateRow.countdowns) ? stateRow.countdowns : [],
+            bumpMemories: Array.isArray(stateRow.bump_memories) ? stateRow.bump_memories : [],
+            hangoutHistory: Array.isArray(stateRow.hangout_history) ? stateRow.hangout_history : [],
+            visitedCities: Array.isArray(stateRow.visited_cities) ? stateRow.visited_cities : [],
+            updatedAtMs: Date.parse(stateRow.updated_at) || Date.now(),
+          });
         }
       } catch {
         // Optional table may not exist yet
@@ -814,6 +881,113 @@ export class RealtimeSyncClient {
           .from('photo_moments')
           .update({ likes: nextLikes })
           .eq('id', photoId)
+          .then(() => undefined, () => undefined);
+      }
+    }
+  }
+
+  async deletePhotoMoment(photoId: string): Promise<void> {
+    if (this.closed || !this.config.enabled) return;
+    if (this.config.transport === 'local-room' && this.bc) {
+      this.bc.postMessage({
+        type: 'photo_delete',
+        photoId,
+        fromUserId: this.myUserId,
+      } satisfies LocalRoomMessage);
+      return;
+    }
+    if (this.config.transport === 'supabase') {
+      if (this.channel) {
+        this.channel
+          .send({
+            type: 'broadcast',
+            event: 'photo_delete',
+            payload: { photoId, fromUserId: this.myUserId },
+          })
+          .catch(() => undefined);
+      }
+      if (this.supabase) {
+        await this.supabase
+          .from('photo_moments')
+          .delete()
+          .eq('id', photoId)
+          .then(() => undefined, () => undefined);
+      }
+    }
+  }
+
+  async commentPhotoMoment(
+    photoId: string,
+    nextComments: PhotoComment[],
+    comment: PhotoComment,
+  ): Promise<void> {
+    if (this.closed || !this.config.enabled) return;
+    if (this.config.transport === 'local-room' && this.bc) {
+      this.bc.postMessage({
+        type: 'photo_comment',
+        photoId,
+        comment,
+        fromUserId: this.myUserId,
+      } satisfies LocalRoomMessage);
+      return;
+    }
+    if (this.config.transport === 'supabase') {
+      if (this.channel) {
+        this.channel
+          .send({
+            type: 'broadcast',
+            event: 'photo_comment',
+            payload: { photoId, comment, fromUserId: this.myUserId },
+          })
+          .catch(() => undefined);
+      }
+      if (this.supabase) {
+        await this.supabase
+          .from('photo_moments')
+          .update({ comments: nextComments })
+          .eq('id', photoId)
+          .then(() => undefined, () => undefined);
+      }
+    }
+  }
+
+  async publishRoomState(state: CoupleRoomState): Promise<void> {
+    if (this.closed || !this.config.enabled) return;
+    const room = this.config.roomCode.trim();
+    if (!room) return;
+    if (this.config.transport === 'local-room' && this.bc) {
+      this.bc.postMessage({
+        type: 'room_state',
+        state,
+        fromUserId: this.myUserId,
+      } satisfies LocalRoomMessage);
+      return;
+    }
+    if (this.config.transport === 'supabase') {
+      if (this.channel) {
+        this.channel
+          .send({
+            type: 'broadcast',
+            event: 'room_state',
+            payload: { state, fromUserId: this.myUserId },
+          })
+          .catch(() => undefined);
+      }
+      if (this.supabase) {
+        await this.supabase
+          .from('couple_room_state')
+          .upsert(
+            {
+              room_code: room,
+              anniversary_date: state.anniversaryDate,
+              countdowns: state.countdowns,
+              bump_memories: state.bumpMemories.slice(0, 40),
+              hangout_history: state.hangoutHistory.slice(0, 40),
+              visited_cities: state.visitedCities,
+              updated_at: new Date(state.updatedAtMs).toISOString(),
+            },
+            { onConflict: 'room_code' },
+          )
           .then(() => undefined, () => undefined);
       }
     }

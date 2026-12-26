@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { CalendarHeart, Camera, Footprints, Heart, MapPin, Play, X } from 'lucide-react';
+import { CalendarHeart, Camera, Footprints, Heart, MapPin, Play, Plus, Trash2, X } from 'lucide-react';
 import type {
   BumpMemory,
+  CountdownEvent,
   CoupleSettings,
   DailyInteractionStats,
   HangoutSession,
@@ -18,6 +19,7 @@ import {
 } from '../utils/couple';
 import { SECRET_ACHIEVEMENTS } from '../utils/achievements';
 import { CHINA_CITIES } from '../utils/cities';
+import { computeCountdownDays } from '../utils/roomState';
 import { WeeklyRecapPanel } from './WeeklyRecapPanel';
 
 interface TimelineModalProps {
@@ -25,6 +27,7 @@ interface TimelineModalProps {
   meName: string;
   partnerName: string;
   coupleSettings: CoupleSettings;
+  countdowns: CountdownEvent[];
   bumpMemories: BumpMemory[];
   hangoutHistory: HangoutSession[];
   todayTrack: TrackPoint[];
@@ -35,6 +38,8 @@ interface TimelineModalProps {
   unlockedAchievements: UnlockedAchievement[];
   onClose: () => void;
   onSaveAnniversary: (date: string | null) => void;
+  onAddCountdown: (ev: Omit<CountdownEvent, 'id'>) => void;
+  onDeleteCountdown: (id: string) => void;
   onStartPlayback: () => void;
   onOpenPhoto: (moment: PhotoMoment) => void;
   onOpenPhotoComposer: () => void;
@@ -43,11 +48,14 @@ interface TimelineModalProps {
 
 type TabId = 'memories' | 'track' | 'photos' | 'cities' | 'recap' | 'eggs';
 
+const COUNTDOWN_EMOJIS = ['🎂', '✈️', '💕', '🎬', '🎉'];
+
 export const TimelineModal: React.FC<TimelineModalProps> = ({
   open,
   meName,
   partnerName,
   coupleSettings,
+  countdowns,
   bumpMemories,
   hangoutHistory,
   todayTrack,
@@ -58,12 +66,18 @@ export const TimelineModal: React.FC<TimelineModalProps> = ({
   unlockedAchievements,
   onClose,
   onSaveAnniversary,
+  onAddCountdown,
+  onDeleteCountdown,
   onStartPlayback,
   onOpenPhoto,
   onOpenPhotoComposer,
   onToast,
 }) => {
   const [tab, setTab] = useState<TabId>('memories');
+  const [cdTitle, setCdTitle] = useState('');
+  const [cdDate, setCdDate] = useState('');
+  const [cdEmoji, setCdEmoji] = useState('🎂');
+  const [cdAnnual, setCdAnnual] = useState(false);
 
   if (!open) return null;
 
@@ -146,6 +160,110 @@ export const TimelineModal: React.FC<TimelineModalProps> = ({
                     清除
                   </button>
                 )}
+              </div>
+            </div>
+
+            {/* Multiple Countdown Events */}
+            <div className="rounded-2xl border border-amber-300/25 bg-amber-500/10 p-3">
+              <div className="mb-2 text-xs font-black text-amber-100">
+                🎂 重要倒数日（双端云端同步）
+              </div>
+              {countdowns.length > 0 && (
+                <div className="mb-2.5 space-y-1.5">
+                  {countdowns.map((ev) => {
+                    const left = computeCountdownDays(ev);
+                    return (
+                      <div
+                        key={ev.id}
+                        className="flex items-center justify-between gap-2 rounded-xl bg-slate-950/55 px-2.5 py-2"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="text-lg">{ev.emoji}</span>
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-bold text-white">
+                              {ev.title}
+                              {ev.annual ? ' · 每年' : ''}
+                            </div>
+                            <div className="text-[10px] text-slate-400">{ev.date}</div>
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] font-black text-amber-200">
+                            {left === null ? '已过期' : left === 0 ? '就是今天 🎉' : `还有 ${left} 天`}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteCountdown(ev.id)}
+                            className="rounded-lg p-1 text-slate-400 hover:bg-rose-500/20 hover:text-rose-200"
+                            title="删除倒数日"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1">
+                  {COUNTDOWN_EMOJIS.map((em) => (
+                    <button
+                      key={em}
+                      type="button"
+                      onClick={() => setCdEmoji(em)}
+                      className={`h-7 w-7 rounded-lg text-sm transition ${
+                        cdEmoji === em ? 'bg-amber-500/40 ring-1 ring-amber-300' : 'bg-white/10 hover:bg-white/20'
+                      }`}
+                    >
+                      {em}
+                    </button>
+                  ))}
+                  <label className="ml-auto flex items-center gap-1 text-[10px] text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={cdAnnual}
+                      onChange={(e) => setCdAnnual(e.target.checked)}
+                      className="rounded accent-pink-500"
+                    />
+                    每年重复
+                  </label>
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    maxLength={14}
+                    placeholder="如：下次见面 / 生日"
+                    value={cdTitle}
+                    onChange={(e) => setCdTitle(e.target.value)}
+                    className="min-w-0 flex-1 rounded-xl border border-white/15 bg-slate-950/60 px-2.5 py-1.5 text-[11px] text-white placeholder:text-slate-500 focus:border-amber-300 focus:outline-none"
+                  />
+                  <input
+                    type="date"
+                    value={cdDate}
+                    onChange={(e) => setCdDate(e.target.value)}
+                    className="rounded-xl border border-white/15 bg-slate-950/60 px-2 py-1.5 text-[11px] text-white focus:border-amber-300 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={!cdTitle.trim() || !cdDate}
+                    onClick={() => {
+                      onAddCountdown({
+                        title: cdTitle.trim(),
+                        date: cdDate,
+                        emoji: cdEmoji,
+                        annual: cdAnnual,
+                      });
+                      setCdTitle('');
+                      setCdDate('');
+                      setCdAnnual(false);
+                    }}
+                    className="flex shrink-0 items-center justify-center rounded-xl bg-amber-500 px-2.5 py-1.5 text-[11px] font-black text-slate-950 disabled:opacity-40"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
             </div>
 

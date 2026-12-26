@@ -54,6 +54,7 @@ interface SettingsModalProps {
   shakeEnabled: boolean;
   weatherFxEnabled: boolean;
   geofenceAlertsEnabled: boolean;
+  autoDayNightMap: boolean;
   onClose: () => void;
   onSelectCity: (city: CityPreset) => void;
   onToggleRealGps: (next: boolean) => void;
@@ -64,6 +65,7 @@ interface SettingsModalProps {
   onSimulateShake: () => void;
   onToggleWeatherFx: (next: boolean) => void;
   onToggleGeofenceAlerts: (next: boolean) => void;
+  onToggleAutoDayNightMap: (next: boolean) => void;
   onExportBackup: () => void;
   onImportBackup: (jsonText: string) => void;
   onCheckUpdate: () => Promise<void>;
@@ -93,6 +95,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   shakeEnabled,
   weatherFxEnabled,
   geofenceAlertsEnabled,
+  autoDayNightMap,
   onClose,
   onSelectCity,
   onToggleRealGps,
@@ -103,6 +106,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSimulateShake,
   onToggleWeatherFx,
   onToggleGeofenceAlerts,
+  onToggleAutoDayNightMap,
   onExportBackup,
   onImportBackup,
   onCheckUpdate,
@@ -916,6 +920,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div
                     className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
                       geofenceAlertsEnabled ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <div>
+                  <div className="text-xs font-bold text-white">🌇 随真实昼夜自动切地图</div>
+                  <div className="text-[10px] text-slate-300/90">
+                    白天高德活力地图，天黑自动切换高德暗夜霓虹
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onToggleAutoDayNightMap(!autoDayNightMap)}
+                  className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
+                    autoDayNightMap ? 'bg-indigo-500' : 'bg-white/20'
+                  }`}
+                >
+                  <div
+                    className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                      autoDayNightMap ? 'translate-x-5' : 'translate-x-0'
                     }`}
                   />
                 </button>

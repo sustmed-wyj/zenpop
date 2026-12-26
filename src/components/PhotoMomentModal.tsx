@@ -155,18 +155,41 @@ export const PhotoMomentModal: React.FC<PhotoMomentModalProps> = ({
 
 interface PhotoLightboxProps {
   moment: PhotoMoment | null;
+  currentUserId: string;
   onClose: () => void;
   onLike: (moment: PhotoMoment) => void;
+  onDelete: (moment: PhotoMoment) => void;
+  onComment: (moment: PhotoMoment, text: string) => void;
   onFlyTo?: (moment: PhotoMoment) => void;
 }
 
 export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
   moment,
+  currentUserId,
   onClose,
   onLike,
+  onDelete,
+  onComment,
   onFlyTo,
 }) => {
+  const [commentText, setCommentText] = useState('');
+
+  React.useEffect(() => {
+    setCommentText('');
+  }, [moment?.id]);
+
   if (!moment) return null;
+
+  const isMine = moment.authorId === currentUserId;
+  const comments = moment.comments ?? [];
+
+  const submitComment = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = commentText.trim().slice(0, 60);
+    if (!clean) return;
+    onComment(moment, clean);
+    setCommentText('');
+  };
 
   return (
     <div
@@ -205,18 +228,68 @@ export const PhotoLightbox: React.FC<PhotoLightboxProps> = ({
               </div>
             </div>
 
-            <button
-              onClick={() => onLike(moment)}
-              className="flex items-center gap-1 rounded-full bg-pink-500/25 px-3 py-1.5 text-xs font-black text-pink-200 transition hover:scale-105 active:scale-95"
-            >
-              <Heart className="h-3.5 w-3.5 fill-pink-400 text-pink-400" />
-              <span>{moment.likes}</span>
-            </button>
+            <div className="flex items-center gap-1.5">
+              {isMine && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDelete(moment);
+                    onClose();
+                  }}
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-rose-500/20 text-rose-200 transition hover:bg-rose-500/40"
+                  title="删除这张照片"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+              <button
+                onClick={() => onLike(moment)}
+                className="flex items-center gap-1 rounded-full bg-pink-500/25 px-3 py-1.5 text-xs font-black text-pink-200 transition hover:scale-105 active:scale-95"
+              >
+                <Heart className="h-3.5 w-3.5 fill-pink-400 text-pink-400" />
+                <span>{moment.likes}</span>
+              </button>
+            </div>
           </div>
 
           {moment.caption && (
             <p className="mt-2.5 text-sm font-medium text-slate-100">{moment.caption}</p>
           )}
+
+          {/* Photo comments */}
+          <div className="mt-3 space-y-1.5 border-t border-white/10 pt-2.5">
+            {comments.length > 0 && (
+              <div className="max-h-28 space-y-1 overflow-y-auto no-scrollbar">
+                {comments.map((cm) => (
+                  <div
+                    key={cm.id}
+                    className="rounded-xl bg-white/5 px-2.5 py-1.5 text-[11px] leading-snug text-slate-200"
+                  >
+                    <span className="font-bold text-pink-200">{cm.authorName}：</span>
+                    <span>{cm.text}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            <form onSubmit={submitComment} className="flex items-center gap-1.5">
+              <input
+                type="text"
+                maxLength={60}
+                value={commentText}
+                onChange={(e) => setCommentText(e.target.value)}
+                placeholder="写一句留言…"
+                className="flex-1 rounded-xl border border-white/15 bg-slate-950/60 px-2.5 py-1.5 text-[11px] text-white placeholder:text-slate-500 focus:border-pink-400 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={!commentText.trim()}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-gradient-to-r from-pink-500 to-indigo-500 text-white disabled:opacity-40"
+                aria-label="发送留言"
+              >
+                <Send className="h-3.5 w-3.5" />
+              </button>
+            </form>
+          </div>
 
           {onFlyTo && (
             <button

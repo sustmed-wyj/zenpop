@@ -39,6 +39,7 @@ interface TopHudProps {
   bgActive: boolean;
   weather: WeatherInfo | null;
   daysTogether: number | null;
+  nearestCountdown?: { title: string; emoji: string; daysLeft: number } | null;
   activeHangout?: { friendName: string; startedAtMs: number } | null;
   nowMs?: number;
   onOpenProfile: () => void;
@@ -74,6 +75,7 @@ export const TopHud: React.FC<TopHudProps> = ({
   bgActive,
   weather,
   daysTogether,
+  nearestCountdown,
   activeHangout,
   nowMs,
   onOpenProfile,
@@ -183,6 +185,18 @@ export const TopHud: React.FC<TopHudProps> = ({
             >
               <span>💕</span>
               <span>第 {daysTogether} 天</span>
+            </button>
+          )}
+          {nearestCountdown && (
+            <button
+              onClick={onOpenTimeline}
+              className="glass-pill flex items-center gap-1 rounded-full border-amber-400/50 bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold text-amber-100 transition hover:scale-105"
+            >
+              <span>{nearestCountdown.emoji}</span>
+              <span>
+                {nearestCountdown.title}{' '}
+                {nearestCountdown.daysLeft === 0 ? '就在今天' : `还有${nearestCountdown.daysLeft}天`}
+              </span>
             </button>
           )}
           {activeHangout && (
