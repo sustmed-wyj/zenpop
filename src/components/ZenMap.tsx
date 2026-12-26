@@ -25,7 +25,13 @@ import { resolveVisibleLocation } from '../utils/privacy';
 import { escapeHtml } from '../utils/avatar';
 import { getMoodMeta } from '../utils/moods';
 import { MAP_LANDMARKS, type MapLandmark, renderLandmarkSvg } from '../utils/landmarks';
-import { drawNyanCatTrails, type NyanTrailInput } from '../utils/trailRenderer';
+import { ArtTrailEngine } from '../trails/trailEngine';
+import {
+  type ArtTrailSubject,
+  DEFAULT_TRAIL_PARAMS,
+  type TrailSkinId,
+} from '../trails/types';
+import { pickPaletteForId } from '../trails/palettes';
 
 interface ZenMapProps {
   mapStyle: MapStyleId;
@@ -44,6 +50,7 @@ interface ZenMapProps {
   wishlistPins: WishlistPin[];
   friendTrails: Record<string, Array<{ lat: number; lng: number }>>;
   rainbowTrailsEnabled: boolean;
+  trailSkin: TrailSkinId;
   showLandmarks: boolean;
   visitedLandmarkIds: string[];
   isPlacingWish: boolean;
@@ -405,6 +412,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   wishlistPins,
   friendTrails,
   rainbowTrailsEnabled,
+  trailSkin,
   showLandmarks,
   visitedLandmarkIds,
   isPlacingWish,
@@ -422,7 +430,9 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const fogCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const trailCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const trailLayerRef = useRef<HTMLDivElement | null>(null);
+  const trailEngineRef = useRef<ArtTrailEngine | null>(null);
+  const friendStoppedAtRef = useRef<Record<string, number>>({});
   const friendMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
   const photoMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
   const wishlistMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
@@ -450,6 +460,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     midpoint,
     friendTrails,
     rainbowTrailsEnabled,
+    trailSkin,
     isPlacingWish,
     isSimWalk,
     onSelectFriend,
@@ -471,6 +482,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     midpoint,
     friendTrails,
     rainbowTrailsEnabled,
+    trailSkin,
     isPlacingWish,
     isSimWalk,
     onSelectFriend,
@@ -556,38 +568,45 @@ export const ZenMap: React.FC<ZenMapProps> = ({
 
   const drawTrails = (timeSec: number = performance.now() / 1000) => {
     const map = mapRef.current;
-    const canvas = trailCanvasRef.current;
-    if (!map || !canvas) return;
+    const engine = trailEngineRef.current;
+    if (!map || !engine) return;
 
     const {
       friends: curFriends,
       friendTrails: trailsMap,
       rainbowTrailsEnabled: enabled,
+      trailSkin: defaultSkin,
       mapStyle: style,
     } = latestRef.current;
     const rect = map.getContainer().getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const targetW = Math.round(rect.width * dpr);
-    const targetH = Math.round(rect.height * dpr);
-    if (canvas.width !== targetW || canvas.height !== targetH) {
-      canvas.width = targetW;
-      canvas.height = targetH;
-    }
-
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const isDarkMap = style === 'amap-dark' || style === 'amap-satellite';
 
     if (!enabled) {
-      ctx.clearRect(0, 0, rect.width, rect.height);
+      engine.render(rect.width, rect.height, [], DEFAULT_TRAIL_PARAMS, timeSec, isDarkMap);
       return;
     }
 
-    const inputs: NyanTrailInput[] = [];
+    const nowMs = Date.now();
+    const subjects: ArtTrailSubject[] = [];
+
     for (const f of curFriends) {
-      if (f.speedKmh < 1.5) continue;
       if (f.privacyMode === 'blurred' || f.privacyMode === 'frozen') continue;
+
+      const moving = f.speedKmh >= 1.5;
+      let stoppedSec = 0;
+      if (moving) {
+        delete friendStoppedAtRef.current[f.id];
+      } else {
+        if (!friendStoppedAtRef.current[f.id]) {
+          friendStoppedAtRef.current[f.id] = nowMs;
+        }
+        stoppedSec = (nowMs - friendStoppedAtRef.current[f.id]) / 1000;
+        if (stoppedSec > 4.6) continue;
+      }
+
       const rawPts = trailsMap[f.id] ?? [];
+      if (!moving && rawPts.length < 2) continue;
+
       const pts: Array<{ x: number; y: number }> = [];
       for (const pt of rawPts) {
         const mp = toMapCoord({ lat: pt.lat, lng: pt.lng }, style);
@@ -600,23 +619,32 @@ export const ZenMap: React.FC<ZenMapProps> = ({
       if (!prevPt || Math.hypot(headScreen.x - prevPt.x, headScreen.y - prevPt.y) > 0.5) {
         pts.push({ x: headScreen.x, y: headScreen.y });
       }
-      inputs.push({
+
+      subjects.push({
         id: f.id,
+        skin: f.trailSkin ?? defaultSkin,
+        paletteId: pickPaletteForId(f.id),
         points: pts,
         headingDeg: f.heading,
         speedKmh: f.speedKmh,
+        stoppedSec,
       });
     }
 
-    drawNyanCatTrails(ctx, rect.width, rect.height, inputs, timeSec);
+    engine.render(rect.width, rect.height, subjects, DEFAULT_TRAIL_PARAMS, timeSec, isDarkMap);
   };
 
-  // Run 60fps Nyan Cat wave animation ONLY when enabled & at least one friend is moving
-  const hasMovingFriend =
+  // Run 60fps generative art trail animation when enabled & any friend is moving or dissolving
+  const hasActiveTrailFriend =
     rainbowTrailsEnabled &&
-    friends.some((f) => f.speedKmh >= 1.5 && f.privacyMode !== 'blurred' && f.privacyMode !== 'frozen');
+    friends.some((f) => {
+      if (f.privacyMode === 'blurred' || f.privacyMode === 'frozen') return false;
+      if (f.speedKmh >= 1.5) return true;
+      const stoppedAt = friendStoppedAtRef.current[f.id];
+      return Boolean(stoppedAt && Date.now() - stoppedAt <= 4600);
+    });
   useEffect(() => {
-    if (!hasMovingFriend) {
+    if (!hasActiveTrailFriend) {
       drawTrails();
       return;
     }
@@ -628,7 +656,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasMovingFriend, rainbowTrailsEnabled]);
+  }, [hasActiveTrailFriend, rainbowTrailsEnabled, trailSkin]);
 
   const syncOverlays = () => {
     const map = mapRef.current;
@@ -891,10 +919,11 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     map.getCanvasContainer().appendChild(fogCanvas);
     fogCanvasRef.current = fogCanvas;
 
-    const trailCanvas = document.createElement('canvas');
-    trailCanvas.className = 'zen-trail-canvas';
-    map.getCanvasContainer().appendChild(trailCanvas);
-    trailCanvasRef.current = trailCanvas;
+    const trailLayer = document.createElement('div');
+    trailLayer.className = 'zen-trail-layer';
+    map.getCanvasContainer().appendChild(trailLayer);
+    trailLayerRef.current = trailLayer;
+    trailEngineRef.current = new ArtTrailEngine(trailLayer);
 
     const syncLandmarkZoomClass = () => {
       const wrapEl = wrapperRef.current;
@@ -965,11 +994,13 @@ export const ZenMap: React.FC<ZenMapProps> = ({
       hangoutMarkerRef.current?.remove();
       hangoutMarkerRef.current = null;
       fogCanvas.remove();
-      trailCanvas.remove();
+      trailEngineRef.current?.dispose();
+      trailEngineRef.current = null;
+      trailLayer.remove();
       map.remove();
       mapRef.current = null;
       fogCanvasRef.current = null;
-      trailCanvasRef.current = null;
+      trailLayerRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

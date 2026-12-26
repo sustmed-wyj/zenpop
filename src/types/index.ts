@@ -1,3 +1,5 @@
+import type { TrailSkinId } from '../trails/types';
+
 export interface LatLng {
   lat: number;
   lng: number;
@@ -71,6 +73,7 @@ export interface Friend {
   statusBubbleExpiresAt: number;
   moodSticker?: MoodStickerId;
   nowPlaying?: NowPlayingInfo | null;
+  trailSkin?: TrailSkinId;
   lastUpdatedMs: number;
   waypoints: LatLng[];
   waypointIndex: number;
@@ -107,6 +110,7 @@ export interface UserState {
   statusBubbleExpiresAt: number;
   moodSticker?: MoodStickerId;
   nowPlaying?: NowPlayingInfo | null;
+  trailSkin?: TrailSkinId;
 }
 
 export interface FogCell {

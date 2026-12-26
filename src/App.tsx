@@ -20,6 +20,8 @@ import { MidpointCard } from './components/MidpointCard';
 import { WishlistModal } from './components/WishlistModal';
 import { HeartbeatOverlay, IncomingHeartbeatPulse } from './components/HeartbeatOverlay';
 import { LandmarkModal } from './components/LandmarkModal';
+import { TrailDesignLab } from './lab/TrailDesignLab';
+import { getTrailSkinMeta, type TrailSkinId } from './trails/types';
 import type {
   BackgroundKeepAliveMode,
   BackgroundStatus,
@@ -148,6 +150,7 @@ const STORAGE_KEYS = {
   showLandmarks: 'zenpop:showLandmarks',
   visitedLandmarks: 'zenpop:visitedLandmarks',
   rainbowTrailsEnabled: 'zenpop:rainbowTrailsEnabled',
+  trailSkin: 'zenpop:trailSkin',
 };
 
 function loadTabProfile(): UserProfile | null {
@@ -207,6 +210,7 @@ export function App() {
     statusBubbleExpiresAt: 0,
     moodSticker: null,
     nowPlaying: null,
+    trailSkin: 'iridescent-impression',
   }));
 
   const [savedPlaces, setSavedPlaces] = useState<SavedPlace[]>([]);
@@ -276,6 +280,10 @@ export function App() {
   const [friendTrails, setFriendTrails] = useState<Record<string, TrailPoint[]>>({});
   const [showLandmarks, setShowLandmarks] = useState(true);
   const [rainbowTrailsEnabled, setRainbowTrailsEnabled] = useState(true);
+  const [trailSkin, setTrailSkin] = useState<TrailSkinId>('iridescent-impression');
+  const [showTrailLab, setShowTrailLab] = useState<boolean>(
+    () => typeof window !== 'undefined' && window.location.search.includes('lab=trails'),
+  );
   const [visitedLandmarkIds, setVisitedLandmarkIds] = useState<string[]>([]);
   const [activeLandmark, setActiveLandmark] = useState<MapLandmark | null>(null);
   const lastPeekSentRef = useRef<Record<string, number>>({});
@@ -464,6 +472,7 @@ export function App() {
         storedShowLandmarks,
         storedVisitedLandmarks,
         storedRainbowTrails,
+        storedTrailSkin,
       ] = await Promise.all([
         loadJson<string | null>(STORAGE_KEYS.cityId, null),
         loadJson<MapStyleId | null>(STORAGE_KEYS.mapStyle, null),
@@ -494,6 +503,7 @@ export function App() {
         loadJson<boolean>(STORAGE_KEYS.showLandmarks, true),
         loadJson<string[] | null>(STORAGE_KEYS.visitedLandmarks, null),
         loadJson<boolean>(STORAGE_KEYS.rainbowTrailsEnabled, true),
+        loadJson<TrailSkinId | null>(STORAGE_KEYS.trailSkin, null),
       ]);
       if (!alive) return;
       if (storedCountdowns && Array.isArray(storedCountdowns)) setCountdowns(storedCountdowns);
@@ -501,6 +511,10 @@ export function App() {
       if (storedNowPlaying?.title) setUser((u) => ({ ...u, nowPlaying: storedNowPlaying }));
       setShowLandmarks(storedShowLandmarks !== false);
       setRainbowTrailsEnabled(storedRainbowTrails !== false);
+      if (storedTrailSkin) {
+        setTrailSkin(storedTrailSkin);
+        setUser((u) => ({ ...u, trailSkin: storedTrailSkin }));
+      }
       if (storedVisitedLandmarks && Array.isArray(storedVisitedLandmarks)) {
         setVisitedLandmarkIds(storedVisitedLandmarks);
       }
@@ -753,6 +767,10 @@ export function App() {
   useEffect(() => {
     saveJson(STORAGE_KEYS.rainbowTrailsEnabled, rainbowTrailsEnabled);
   }, [rainbowTrailsEnabled]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.trailSkin, trailSkin);
+  }, [trailSkin]);
 
   useEffect(() => {
     saveJson(STORAGE_KEYS.visitedLandmarks, visitedLandmarkIds);
@@ -1265,6 +1283,7 @@ export function App() {
     user.statusBubbleExpiresAt,
     user.moodSticker,
     user.nowPlaying,
+    user.trailSkin,
     privacy,
     publishSelfNow,
   ]);
@@ -2361,6 +2380,7 @@ export function App() {
         wishlistPins={wishlistPins}
         friendTrails={friendTrails}
         rainbowTrailsEnabled={rainbowTrailsEnabled}
+        trailSkin={trailSkin}
         showLandmarks={showLandmarks}
         visitedLandmarkIds={visitedLandmarkIds}
         isPlacingWish={isPlacingWish}
@@ -2637,6 +2657,7 @@ export function App() {
         autoDayNightMap={autoDayNightMap}
         showLandmarks={showLandmarks}
         rainbowTrailsEnabled={rainbowTrailsEnabled}
+        trailSkin={trailSkin}
         onToggleAutoDayNightMap={(next) => {
           setAutoDayNightMap(next);
           showToast(next ? '已开启昼夜自动切地图 🌇' : '已关闭昼夜自动切地图');
@@ -2647,8 +2668,16 @@ export function App() {
         }}
         onToggleRainbowTrails={(next) => {
           setRainbowTrailsEnabled(next);
-          showToast(next ? '已开启彩虹猫动态拖尾 🌈' : '已关闭彩虹猫动态拖尾');
+          showToast(next ? '已开启艺术拖尾效果 ✨' : '已关闭艺术拖尾效果');
         }}
+        onSelectTrailSkin={(skin) => {
+          setTrailSkin(skin);
+          setRainbowTrailsEnabled(true);
+          setUser((u) => ({ ...u, trailSkin: skin }));
+          const meta = getTrailSkinMeta(skin);
+          showToast(`已切换拖尾皮肤：${meta.code}. ${meta.name} ✨`);
+        }}
+        onOpenTrailLab={() => setShowTrailLab(true)}
         onFlyToLandmark={(lm) => {
           setShowLandmarks(true);
           flyTo(lm.coord, 14.8);
@@ -2828,13 +2857,36 @@ export function App() {
         </div>
       )}
 
+      {showTrailLab && (
+        <TrailDesignLab
+          currentSkin={trailSkin}
+          onApplySkin={(skin) => {
+            setTrailSkin(skin);
+            setRainbowTrailsEnabled(true);
+            setUser((u) => ({ ...u, trailSkin: skin }));
+            const meta = getTrailSkinMeta(skin);
+            showToast(`已应用拖尾皮肤：${meta.code}. ${meta.name} ✨`);
+          }}
+          onExit={() => {
+            setShowTrailLab(false);
+            if (typeof window !== 'undefined' && window.location.search.includes('lab=trails')) {
+              try {
+                window.history.replaceState({}, '', `${window.location.origin}${window.location.pathname}`);
+              } catch {
+                // Ignore history error
+              }
+            }
+          }}
+        />
+      )}
+
       <AchievementBanner
-        achievement={activeAchievementToast}
+        achievement={showTrailLab ? null : activeAchievementToast}
         onDismiss={() => setActiveAchievementToast(null)}
       />
 
       {toast && (
-        <div className="pointer-events-none fixed left-1/2 top-16 z-50 -translate-x-1/2">
+        <div className="pointer-events-none fixed left-1/2 top-16 z-[60] -translate-x-1/2">
           <div className="zen-pop-in glass-pill whitespace-nowrap rounded-full px-4 py-1.5 text-xs font-bold text-white shadow-xl">
             {toast}
           </div>

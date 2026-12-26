@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type { SecretAchievementDef } from '../utils/achievements';
 
 interface AchievementBannerProps {
@@ -7,11 +7,14 @@ interface AchievementBannerProps {
 }
 
 export function AchievementBanner({ achievement, onDismiss }: AchievementBannerProps) {
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+
   useEffect(() => {
     if (!achievement) return;
-    const timer = window.setTimeout(onDismiss, 4200);
+    const timer = window.setTimeout(() => onDismissRef.current(), 4200);
     return () => window.clearTimeout(timer);
-  }, [achievement, onDismiss]);
+  }, [achievement]);
 
   if (!achievement) return null;
 

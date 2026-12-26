@@ -44,13 +44,22 @@
   z-index: 2;
 }
 
-.zen-trail-canvas {
+.zen-trail-layer {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   pointer-events: none;
   z-index: 3;
+}
+
+.zen-art-trail-gl,
+.zen-art-trail-2d {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
 
 .maplibregl-marker {

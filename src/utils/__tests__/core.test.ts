@@ -34,6 +34,10 @@ import { classifyWeatherFx } from '../../components/WeatherFxOverlay';
 import { updateFriendTrails } from '../trails';
 import { resamplePolyline, smoothTrailPoints } from '../trailRenderer';
 import { findNearbyLandmarks, MAP_LANDMARKS, renderLandmarkSvg } from '../landmarks';
+import { curl2D, fbm2D, simplex2D } from '../../trails/noise';
+import { evalThinFilmColor } from '../../trails/palettes';
+import { buildTrailSamples } from '../../trails/geometry';
+import { DEFAULT_TRAIL_PARAMS } from '../../trails/types';
 import { addVisitedPoint, computeFogStats, coordToCellKey } from '../../services/fogOfWar';
 import { CITY_PRESETS } from '../../services/simulation';
 import { buildPublishableLocation } from '../../services/syncService';
@@ -789,5 +793,47 @@ describe('miniature landmarks & universities', () => {
     const nearSxs = findNearbyLandmarks({ lat: 37.8002, lng: 112.5818 }, 300);
     expect(nearSxs.some((l) => l.name === '山西大学')).toBe(true);
     expect(findNearbyLandmarks({ lat: 31.2304, lng: 121.4737 }, 300)).toHaveLength(0);
+  });
+});
+
+describe('generative art trail math & geometry', () => {
+  it('evaluates deterministic continuous simplex/fbm/curl noise', () => {
+    const a = simplex2D(1.23, 4.56);
+    const b = simplex2D(1.23, 4.56);
+    expect(a).toBe(b);
+    expect(Math.abs(fbm2D(2.1, 0.7))).toBeLessThanOrEqual(1.1);
+    const c = curl2D(0.5, 1.2);
+    expect(Number.isFinite(c.x)).toBe(true);
+    expect(Number.isFinite(c.y)).toBe(true);
+  });
+
+  it('computes bounded pearlescent thin-film interference RGB for dark and light maps', () => {
+    const dark = evalThinFilmColor(410, 0.7, 0.9, true);
+    const light = evalThinFilmColor(410, 0.7, 0.9, false);
+    for (const ch of [...dark, ...light]) {
+      expect(ch).toBeGreaterThanOrEqual(0);
+      expect(ch).toBeLessThanOrEqual(1);
+    }
+    expect(dark).not.toEqual(light);
+  });
+
+  it('builds variable-width samples with curvature and dissolves cleanly when stopped', () => {
+    const curve = [
+      { x: 0, y: 0 },
+      { x: 40, y: -30 },
+      { x: 90, y: 20 },
+      { x: 150, y: -15 },
+    ];
+    const moving = buildTrailSamples('u1', curve, 90, 22, 0, 1.0, DEFAULT_TRAIL_PARAMS);
+    expect(moving.length).toBeGreaterThan(8);
+    expect(moving.some((s) => Math.abs(s.curvature) > 0.001)).toBe(true);
+    expect(moving[moving.length - 1].u).toBeCloseTo(1, 2);
+
+    const midFade = buildTrailSamples('u1', curve, 90, 0, 2.0, 1.0, DEFAULT_TRAIL_PARAMS);
+    expect(midFade.length).toBeGreaterThan(0);
+    expect(midFade[0].alpha).toBeLessThan(moving[moving.length - 1].alpha);
+
+    const gone = buildTrailSamples('u1', curve, 90, 0, 5.0, 1.0, DEFAULT_TRAIL_PARAMS);
+    expect(gone).toHaveLength(0);
   });
 });

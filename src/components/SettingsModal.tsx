@@ -35,6 +35,7 @@ import { PLACE_PRESETS } from '../utils/places';
 import { buildInviteUrl, decodeInviteCode, encodeInviteCode } from '../utils/invite';
 import { buildIosShortcutGuide } from '../utils/iosShortcut';
 import { getFeaturedLandmarks, type MapLandmark } from '../utils/landmarks';
+import { TRAIL_SKIN_META, type TrailSkinId } from '../trails/types';
 import {
   KEEP_ALIVE_INTERVALS,
   openAndroidBatterySettings,
@@ -58,6 +59,7 @@ interface SettingsModalProps {
   autoDayNightMap: boolean;
   showLandmarks: boolean;
   rainbowTrailsEnabled: boolean;
+  trailSkin: TrailSkinId;
   onClose: () => void;
   onSelectCity: (city: CityPreset) => void;
   onToggleRealGps: (next: boolean) => void;
@@ -71,6 +73,8 @@ interface SettingsModalProps {
   onToggleAutoDayNightMap: (next: boolean) => void;
   onToggleShowLandmarks: (next: boolean) => void;
   onToggleRainbowTrails: (next: boolean) => void;
+  onSelectTrailSkin: (skin: TrailSkinId) => void;
+  onOpenTrailLab: () => void;
   onFlyToLandmark: (landmark: MapLandmark) => void;
   onExportBackup: () => void;
   onImportBackup: (jsonText: string) => void;
@@ -104,6 +108,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   autoDayNightMap,
   showLandmarks,
   rainbowTrailsEnabled,
+  trailSkin,
   onClose,
   onSelectCity,
   onToggleRealGps,
@@ -117,6 +122,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToggleAutoDayNightMap,
   onToggleShowLandmarks,
   onToggleRainbowTrails,
+  onSelectTrailSkin,
+  onOpenTrailLab,
   onFlyToLandmark,
   onExportBackup,
   onImportBackup,
@@ -1003,25 +1010,69 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </button>
               </div>
 
-              <div className="flex items-center justify-between gap-2 pt-1">
-                <div>
-                  <div className="text-xs font-bold text-white">🌈 彩虹猫动态拖尾特效</div>
-                  <div className="text-[10px] text-slate-300/90">
-                    好友移动时在身后实时舞动 6 色波浪彩虹与闪烁星光
+              <div className="space-y-2 pt-1">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-white">🎨 移动拖尾艺术皮肤</div>
+                    <div className="text-[10px] text-slate-300/90">
+                      Y2K 未来主义 × 印象派 × 生成式薄膜虹彩（支持个人独立选择）
+                    </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => onToggleRainbowTrails(!rainbowTrailsEnabled)}
+                    className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
+                      rainbowTrailsEnabled
+                        ? 'bg-gradient-to-r from-violet-400 via-pink-400 to-sky-400'
+                        : 'bg-white/20'
+                    }`}
+                  >
+                    <div
+                      className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                        rainbowTrailsEnabled ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
                 </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  {TRAIL_SKIN_META.map((m) => {
+                    const active = trailSkin === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => onSelectTrailSkin(m.id)}
+                        className={`flex items-center gap-2 rounded-xl border p-2 text-left transition ${
+                          active
+                            ? 'border-fuchsia-300 bg-white/15 text-white'
+                            : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                        }`}
+                      >
+                        <span
+                          className="h-6 w-6 shrink-0 rounded-lg border border-white/40 shadow"
+                          style={{ background: m.swatchGradient }}
+                        />
+                        <div className="min-w-0">
+                          <div className="truncate text-[11px] font-black">
+                            {m.code}. {m.name}
+                          </div>
+                          <div className="truncate text-[9px] text-slate-400">{m.enName}</div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
                 <button
                   type="button"
-                  onClick={() => onToggleRainbowTrails(!rainbowTrailsEnabled)}
-                  className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
-                    rainbowTrailsEnabled ? 'bg-gradient-to-r from-pink-500 via-amber-400 to-sky-400' : 'bg-white/20'
-                  }`}
+                  onClick={() => {
+                    onClose();
+                    onOpenTrailLab();
+                  }}
+                  className="w-full rounded-xl border border-fuchsia-300/40 bg-gradient-to-r from-indigo-500/35 via-fuchsia-500/35 to-pink-500/35 py-2 text-[11px] font-black text-fuchsia-100 hover:brightness-110"
                 >
-                  <div
-                    className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                      rainbowTrailsEnabled ? 'translate-x-5' : 'translate-x-0'
-                    }`}
-                  />
+                  打开拖尾视觉实验室（2×2 实时对比调参）→
                 </button>
               </div>
             </div>
