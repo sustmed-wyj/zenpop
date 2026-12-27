@@ -45,6 +45,7 @@ import {
   type ArchStyleId,
 } from '../landmarks3d/types';
 import { PING_AN_ASSET } from '../landmarks3d/pingAnTower';
+import { CITY_SKYLINE_PRESETS } from '../landmarks3d/registry';
 import {
   KEEP_ALIVE_INTERVALS,
   openAndroidBatterySettings,
@@ -1024,9 +1025,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="space-y-2 pt-1">
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <div className="text-xs font-bold text-white">🏛️ 3D 建筑印象地标（深圳平安金融中心首发）</div>
+                    <div className="text-xs font-bold text-white">🏛️ 3D 建筑印象地标（全国 33 座全升级）</div>
                     <div className="text-[10px] text-slate-300/90">
-                      真实三维几何 · 微缩结构 × 北欧极简 × 四时印象光影
+                      微缩结构 × 北欧极简 × 四时印象光影 · 远距自动回退 2D 图标
                     </div>
                   </div>
                   <button
@@ -1098,7 +1099,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     }}
                     className="rounded-xl border border-[#dfd3be]/45 bg-[#dfd3be]/18 py-2 text-[10px] font-bold text-[#f4f1ea] hover:bg-[#dfd3be]/28"
                   >
-                    3D 实验室（A/B/C 对比）→
+                    3D 地标展览馆（33 座）→
                   </button>
                   <button
                     type="button"
@@ -1111,14 +1112,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         kind: 'landmark',
                         artId: 'pingan_fc',
                         coord: PING_AN_ASSET.coord,
-                        tagline: '599.1m · KPF 建筑微缩三维模型',
+                        tagline: '599.1m · KPF 建筑微缩三维基准',
                         accent: '#8ea4bc',
                       });
                     }}
                     className="rounded-xl border border-white/15 bg-white/8 py-2 text-[10px] font-bold text-slate-200 hover:bg-white/15"
                   >
-                    飞往平安金融中心 3D
+                    飞往平安金融中心
                   </button>
+                </div>
+
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {CITY_SKYLINE_PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onFlyToLandmark({
+                          id: `skyline-${p.id}`,
+                          name: p.label,
+                          city: p.city,
+                          kind: 'landmark',
+                          artId: p.city === '上海' ? 'oriental_pearl' : p.city === '广州' ? 'canton_tower' : p.city === '北京' ? 'cctv_hq' : 'pingan_fc',
+                          coord: p.coord,
+                          tagline: `${p.city} 3D 天际线全景`,
+                          accent: '#8ea4bc',
+                        });
+                      }}
+                      className="rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[9px] font-semibold text-slate-300 hover:bg-white/12"
+                    >
+                      {p.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 

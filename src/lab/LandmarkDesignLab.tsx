@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import {
   ArrowLeft,
@@ -13,14 +13,22 @@ import {
 } from 'lucide-react';
 import type { MapStyleId } from '../types';
 import { toMapCoord } from '../utils/coordTransform';
+import { MAP_LANDMARKS, renderLandmarkSvg } from '../utils/landmarks';
 import { buildMapStyleSpec } from '../components/ZenMap';
 import {
   ARCH_STYLE_META,
+  type ArchitecturalAsset,
+  type ArchLandmarkCategory,
   type ArchLodTier,
   type ArchStyleId,
   type ArchTimeOfDay,
 } from '../landmarks3d/types';
-import { ARCHITECTURAL_ASSETS, PING_AN_ASSET } from '../landmarks3d/pingAnTower';
+import {
+  ARCHITECTURAL_ASSETS,
+  CITY_SKYLINE_PRESETS,
+  getCategoryLabel,
+  measureAssetMeshStats,
+} from '../landmarks3d/registry';
 import { ArchitecturalLandmarkLayer, selectArchLod } from '../landmarks3d/customLayer';
 
 interface LandmarkDesignLabProps {
@@ -58,11 +66,11 @@ function offsetAlongBearing(
 }
 
 const CAMERA_PRESETS: CameraPreset[] = [
-  { id: 'hero', label: '经典全景', zoom: 14.85, pitch: 54, bearing: -28, forwardMeters: 260 },
-  { id: 'crown', label: '塔冠特写', zoom: 15.35, pitch: 60, bearing: -34, forwardMeters: 740 },
-  { id: 'near', label: '裙楼基座', zoom: 16.5, pitch: 58, bearing: -36, forwardMeters: 40 },
-  { id: 'mid', label: '中距天际线', zoom: 13.7, pitch: 48, bearing: -22, forwardMeters: 220 },
-  { id: 'far', label: '远距地标', zoom: 11.4, pitch: 38, bearing: -15, forwardMeters: 300 },
+  { id: 'hero', label: '经典全景', zoom: 14.85, pitch: 56, bearing: -28, forwardMeters: 220 },
+  { id: 'crown', label: '塔冠特写', zoom: 15.4, pitch: 62, bearing: -36, forwardMeters: 420 },
+  { id: 'near', label: '基座近景', zoom: 16.4, pitch: 58, bearing: -34, forwardMeters: 40 },
+  { id: 'mid', label: '中距天际', zoom: 13.7, pitch: 48, bearing: -22, forwardMeters: 200 },
+  { id: 'far', label: '远距回退', zoom: 10.6, pitch: 35, bearing: -15, forwardMeters: 160 },
 ];
 
 const TOD_OPTIONS: Array<{ id: ArchTimeOfDay; label: string }> = [
@@ -70,6 +78,27 @@ const TOD_OPTIONS: Array<{ id: ArchTimeOfDay; label: string }> = [
   { id: 'day', label: '白天' },
   { id: 'dusk', label: '黄昏' },
   { id: 'night', label: '夜晚' },
+];
+
+type CityFilterId = 'all' | '上海' | '深圳' | '广州' | '北京' | 'other' | 'uni';
+
+const CITY_FILTERS: Array<{ id: CityFilterId; label: string }> = [
+  { id: 'all', label: '全部' },
+  { id: '上海', label: '上海' },
+  { id: '深圳', label: '深圳' },
+  { id: '广州', label: '广州' },
+  { id: '北京', label: '北京' },
+  { id: 'other', label: '其他城市' },
+  { id: 'uni', label: '高校' },
+];
+
+const CATEGORY_FILTERS: Array<{ id: 'all' | ArchLandmarkCategory; label: string }> = [
+  { id: 'all', label: '全部类型' },
+  { id: 'supertall', label: '摩天大楼' },
+  { id: 'tower', label: '高塔/雕塑' },
+  { id: 'cultural', label: '历史文化' },
+  { id: 'civic', label: '公建地标' },
+  { id: 'university', label: '高校建筑' },
 ];
 
 interface SyncMapViewportProps {
@@ -110,11 +139,10 @@ const SyncMapViewport: React.FC<SyncMapViewportProps> = ({
     const el = containerRef.current;
     if (!el) return;
 
-    const anchored = toMapCoord(PING_AN_ASSET.coord, latestRef.current.mapStyle);
     const map = new maplibregl.Map({
       container: el,
       style: buildMapStyleSpec(latestRef.current.mapStyle),
-      center: [anchored.lng, anchored.lat],
+      center: initialCamera.center,
       zoom: initialCamera.zoom,
       pitch: initialCamera.pitch,
       bearing: initialCamera.bearing,
@@ -156,7 +184,7 @@ const SyncMapViewport: React.FC<SyncMapViewportProps> = ({
     map.on('webglcontextlost', () => setContextLost(true));
     map.on('webglcontextrestored', () => setContextLost(false));
 
-    const emitMove = () => {
+    map.on('move', () => {
       const c = map.getCenter();
       latestRef.current.onCameraMove(latestRef.current.styleId, {
         center: [c.lng, c.lat],
@@ -164,8 +192,7 @@ const SyncMapViewport: React.FC<SyncMapViewportProps> = ({
         pitch: map.getPitch(),
         bearing: map.getBearing(),
       });
-    };
-    map.on('move', emitMove);
+    });
 
     onRegisterMap(styleId, map);
 
@@ -204,9 +231,9 @@ const SyncMapViewport: React.FC<SyncMapViewportProps> = ({
 
   const atmosphereOverlay =
     timeOfDay === 'dusk'
-      ? 'linear-gradient(180deg, rgba(84, 72, 126, 0.36) 0%, rgba(168, 114, 92, 0.22) 55%, rgba(28, 32, 54, 0.28) 100%)'
+      ? 'linear-gradient(180deg, rgba(84, 72, 126, 0.32) 0%, rgba(168, 114, 92, 0.18) 55%, rgba(28, 32, 54, 0.24) 100%)'
       : timeOfDay === 'dawn'
-        ? 'linear-gradient(180deg, rgba(164, 178, 212, 0.26) 0%, rgba(242, 206, 186, 0.16) 60%, rgba(110, 120, 148, 0.14) 100%)'
+        ? 'linear-gradient(180deg, rgba(164, 178, 212, 0.24) 0%, rgba(242, 206, 186, 0.14) 60%, rgba(110, 120, 148, 0.12) 100%)'
         : 'none';
 
   return (
@@ -219,30 +246,21 @@ const SyncMapViewport: React.FC<SyncMapViewportProps> = ({
       }`}
     >
       <div ref={containerRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
-
-      {/* Real atmospheric tint veil unifying basemap & 3D tower for Dawn / Dusk moods */}
       {atmosphereOverlay !== 'none' && (
         <div
           className="pointer-events-none absolute inset-0"
-          style={{ background: atmosphereOverlay, mixBlendMode: 'multiply' }}
+          style={{ background: atmosphereOverlay, mixBlendMode: 'soft-light' }}
         />
       )}
-
-      {/* Quiet museum-style caption chip (only in 3-column comparison to eliminate redundant noise in single view) */}
-      {onSelect && (
-        <div className="pointer-events-none absolute left-2.5 top-2.5 flex flex-col gap-0.5 rounded-xl border border-white/15 bg-[#12161f]/78 px-2.5 py-1.5 backdrop-blur-md">
-          <div className="flex items-center gap-1.5">
-            <span className="text-[11px] font-bold tracking-wide text-[#f4f1ea]">{label}</span>
-          </div>
-          <span className="text-[9px] tracking-wide text-[#cbd5e1]/90">{composition}</span>
-        </div>
-      )}
-
       {contextLost && (
-        <div className="absolute inset-0 flex items-center justify-center bg-slate-950/80 p-4 text-center text-xs text-slate-200">
-          WebGL 上下文暂时释放，请刷新页面或切换单视口查看
+        <div className="absolute inset-0 flex items-center justify-center bg-slate-950/90 text-xs text-slate-300">
+          WebGL 上下文恢复中…
         </div>
       )}
+      <div className="pointer-events-none absolute left-2.5 top-2.5 z-[6] rounded-xl border border-white/15 bg-slate-950/80 px-2.5 py-1 text-white backdrop-blur-md">
+        <div className="text-[11px] font-bold">{label}</div>
+        <div className="text-[9px] text-slate-300">{composition}</div>
+      </div>
     </div>
   );
 };
@@ -253,22 +271,60 @@ export const LandmarkDesignLab: React.FC<LandmarkDesignLabProps> = ({
   onExit,
 }) => {
   const [selectedStyle, setSelectedStyle] = useState<ArchStyleId>(currentStyle);
-  const [compareMode, setCompareMode] = useState(true);
+  const [compareMode, setCompareMode] = useState(false); // Default to crisp 1-WebGL gallery view
   const [timeOfDay, setTimeOfDay] = useState<ArchTimeOfDay>('day');
   const [mapStyleOverride, setMapStyleOverride] = useState<MapStyleId | null>(null);
   const [autoOrbit, setAutoOrbit] = useState(false);
+  const [cityFilter, setCityFilter] = useState<CityFilterId>('all');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | ArchLandmarkCategory>('all');
+  const [activeLandmarkId, setActiveLandmarkId] = useState<string>('lm-oriental-pearl');
+  const [sidebarOpen, setSidebarOpen] = useState(true);
 
   const effectiveMapStyle: MapStyleId =
     mapStyleOverride ?? (timeOfDay === 'night' ? 'amap-dark' : 'amap-vivid');
 
+  const activeAsset: ArchitecturalAsset = useMemo(
+    () =>
+      ARCHITECTURAL_ASSETS.find((a) => a.landmarkId === activeLandmarkId) ??
+      ARCHITECTURAL_ASSETS[0],
+    [activeLandmarkId],
+  );
+
+  const activeMeta = useMemo(
+    () => MAP_LANDMARKS.find((l) => l.id === activeAsset.landmarkId),
+    [activeAsset.landmarkId],
+  );
+
+  const activeStats = useMemo(() => measureAssetMeshStats(activeAsset), [activeAsset]);
+
+  const filteredAssets = useMemo(() => {
+    return ARCHITECTURAL_ASSETS.filter((a) => {
+      if (cityFilter === 'uni' && a.category !== 'university') return false;
+      if (
+        cityFilter === 'other' &&
+        (['上海', '深圳', '广州', '北京'].includes(a.city) || a.category === 'university')
+      ) {
+        return false;
+      }
+      if (
+        ['上海', '深圳', '广州', '北京'].includes(cityFilter) &&
+        a.city !== cityFilter
+      ) {
+        return false;
+      }
+      if (categoryFilter !== 'all' && a.category !== categoryFilter) return false;
+      return true;
+    });
+  }, [cityFilter, categoryFilter]);
+
   const initialAnchored = toMapCoord(
-    offsetAlongBearing(PING_AN_ASSET.coord, -28, 260),
+    offsetAlongBearing(activeAsset.coord, -28, 220),
     effectiveMapStyle,
   );
   const [hudCam, setHudCam] = useState<CameraState>({
     center: [initialAnchored.lng, initialAnchored.lat],
     zoom: 14.85,
-    pitch: 54,
+    pitch: 56,
     bearing: -28,
   });
 
@@ -276,10 +332,50 @@ export const LandmarkDesignLab: React.FC<LandmarkDesignLabProps> = ({
   const syncingRef = useRef(false);
   const latestCamRef = useRef<CameraState>(hudCam);
 
+  const jumpAllMaps = useCallback((cam: CameraState) => {
+    latestCamRef.current = cam;
+    setHudCam(cam);
+    syncingRef.current = true;
+    Object.values(mapsRef.current).forEach((m) => {
+      m?.jumpTo({
+        center: cam.center,
+        zoom: cam.zoom,
+        pitch: cam.pitch,
+        bearing: cam.bearing,
+      });
+    });
+    syncingRef.current = false;
+  }, []);
+
+  const focusAsset = useCallback(
+    (asset: ArchitecturalAsset, preset?: CameraPreset) => {
+      setActiveLandmarkId(asset.landmarkId);
+      const isShort = asset.realHeightMeters < 120;
+      const baseZoom = preset ? preset.zoom : isShort ? 15.65 : 14.85;
+      const basePitch = preset ? preset.pitch : 56;
+      const baseBearing = preset ? preset.bearing : -28;
+      const fwd = preset
+        ? preset.forwardMeters
+        : isShort
+          ? 70
+          : asset.realHeightMeters * 0.36;
+      const target = toMapCoord(
+        offsetAlongBearing(asset.coord, baseBearing, fwd),
+        effectiveMapStyle,
+      );
+      jumpAllMaps({
+        center: [target.lng, target.lat],
+        zoom: baseZoom,
+        pitch: basePitch,
+        bearing: baseBearing,
+      });
+    },
+    [effectiveMapStyle, jumpAllMaps],
+  );
+
   const handleRegisterMap = useCallback((styleId: ArchStyleId, map: maplibregl.Map | null) => {
     if (map) {
       mapsRef.current[styleId] = map;
-      // Snap freshly mounted viewport to current shared camera
       const cam = latestCamRef.current;
       map.jumpTo({ center: cam.center, zoom: cam.zoom, pitch: cam.pitch, bearing: cam.bearing });
     } else {
@@ -306,293 +402,393 @@ export const LandmarkDesignLab: React.FC<LandmarkDesignLabProps> = ({
     syncingRef.current = false;
   }, []);
 
-  const applyCameraPreset = (preset: CameraPreset) => {
-    const anchored = toMapCoord(
-      offsetAlongBearing(PING_AN_ASSET.coord, preset.bearing, preset.forwardMeters),
-      effectiveMapStyle,
-    );
-    const nextCam: CameraState = {
-      center: [anchored.lng, anchored.lat],
-      zoom: preset.zoom,
-      pitch: preset.pitch,
-      bearing: preset.bearing,
-    };
-    latestCamRef.current = nextCam;
-    setHudCam(nextCam);
-    syncingRef.current = true;
-    Object.values(mapsRef.current).forEach((m) => {
-      m?.easeTo({
-        center: nextCam.center,
-        zoom: nextCam.zoom,
-        pitch: nextCam.pitch,
-        bearing: nextCam.bearing,
-        duration: 520,
-      });
-    });
-    window.setTimeout(() => {
-      syncingRef.current = false;
-    }, 560);
-  };
-
-  const rotateBy = (deltaDeg: number) => {
-    const nextBearing = ((latestCamRef.current.bearing + deltaDeg + 180) % 360) - 180;
-    const nextCam: CameraState = { ...latestCamRef.current, bearing: nextBearing };
-    latestCamRef.current = nextCam;
-    setHudCam(nextCam);
-    syncingRef.current = true;
-    Object.values(mapsRef.current).forEach((m) => {
-      m?.easeTo({ bearing: nextBearing, duration: 500 });
-    });
-    window.setTimeout(() => {
-      syncingRef.current = false;
-    }, 540);
-  };
-
-  // Smooth slow architectural turntable orbit
   useEffect(() => {
     if (!autoOrbit) return;
     let rafId = 0;
     let last = performance.now();
-    const step = (now: number) => {
+    const tick = (now: number) => {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
-      const nextBearing = latestCamRef.current.bearing + dt * 11;
-      const wrapped = ((nextBearing + 180) % 360) - 180;
-      const nextCam: CameraState = { ...latestCamRef.current, bearing: wrapped };
-      latestCamRef.current = nextCam;
-      setHudCam(nextCam);
-      syncingRef.current = true;
-      Object.values(mapsRef.current).forEach((m) => {
-        m?.jumpTo({ bearing: wrapped });
-      });
-      syncingRef.current = false;
-      rafId = window.requestAnimationFrame(step);
+      const cur = latestCamRef.current;
+      const nextBearing = ((cur.bearing + dt * 16 + 180) % 360) - 180;
+      const nextCam = { ...cur, bearing: nextBearing };
+      jumpAllMaps(nextCam);
+      rafId = window.requestAnimationFrame(tick);
     };
-    rafId = window.requestAnimationFrame(step);
+    rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [autoOrbit]);
+  }, [autoOrbit, jumpAllMaps]);
 
-  const lod: ArchLodTier = selectArchLod(hudCam.zoom);
-  const selectedMeta = ARCH_STYLE_META.find((m) => m.id === selectedStyle) ?? ARCH_STYLE_META[2];
+  const activeLod: ArchLodTier = selectArchLod(hudCam.zoom);
+  const isDarkUi = effectiveMapStyle === 'amap-dark';
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-[#0e1117] text-[#f4f1ea]">
-      {/* Header */}
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#12161f]/95 px-3.5 py-2.5 backdrop-blur-md">
-        <div className="flex min-w-0 items-center gap-2.5">
+    <div
+      className={`fixed inset-0 z-[90] flex flex-col overflow-hidden ${
+        isDarkUi ? 'bg-[#090d16] text-[#f4f1ea]' : 'bg-[#f4f1ea] text-[#141923]'
+      }`}
+    >
+      {/* Top Toolbar */}
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 backdrop-blur-xl ${
+          isDarkUi
+            ? 'border-white/12 bg-slate-950/92 text-white'
+            : 'border-slate-900/12 bg-white/92 text-slate-900'
+        }`}
+      >
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={onExit}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/5 text-[#e8e3d9] hover:bg-white/12"
-            aria-label="返回地图"
+            className={`flex h-8 items-center gap-1 rounded-full border px-2.5 text-xs font-bold ${
+              isDarkUi
+                ? 'border-white/15 bg-white/10 hover:bg-white/20'
+                : 'border-slate-900/15 bg-slate-900/5 hover:bg-slate-900/10'
+            }`}
           >
-            <ArrowLeft className="h-4 w-4" />
+            <ArrowLeft size={14} /> 返回地图
           </button>
-          <div className="min-w-0">
-            <h1 className="truncate text-sm font-bold tracking-wide text-[#f4f1ea]">
-              3D 地标建筑实验室 · 深圳平安金融中心 (599.1m)
-            </h1>
-            <p className="truncate text-[10px] tracking-wide text-[#94a3b8]">
-              Architectural Impressionism · 50% 微缩结构 · 30% 北欧极简 · 20% 印象光影
-            </p>
+          <div>
+            <div className="flex items-center gap-1.5 text-xs font-black tracking-tight sm:text-sm">
+              <span>3D 地标建筑展览馆</span>
+              <span className="rounded-full bg-[#dfd3be]/25 px-2 py-0.5 text-[10px] font-bold">
+                {ARCHITECTURAL_ASSETS.length} 座 100% 3D
+              </span>
+            </div>
+            <div className="hidden text-[10px] opacity-65 sm:block">
+              建筑微缩主义 × 北欧极简主义 × 印象主义光影 · 统一基准：深圳平安金融中心 (599.1m)
+            </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSidebarOpen((v) => !v)}
+            className={`h-8 rounded-full border px-2.5 text-[11px] font-bold ${
+              isDarkUi ? 'border-white/15 bg-white/8' : 'border-slate-900/12 bg-slate-900/5'
+            }`}
+          >
+            {sidebarOpen ? '隐藏列表' : '资产清单'}
+          </button>
+
           <button
             type="button"
             onClick={() => setCompareMode((v) => !v)}
-            className="flex items-center gap-1 rounded-full border border-white/15 bg-white/8 px-2.5 py-1.5 text-[11px] font-semibold text-[#f4f1ea] hover:bg-white/15"
+            className={`flex h-8 items-center gap-1 rounded-full border px-2.5 text-[11px] font-bold ${
+              compareMode
+                ? 'border-[#d6c9b4] bg-[#d6c9b4]/25'
+                : isDarkUi
+                  ? 'border-white/15 bg-white/8'
+                  : 'border-slate-900/12 bg-slate-900/5'
+            }`}
           >
-            {compareMode ? <Columns3 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-            <span>{compareMode ? 'A/B/C 同步' : '单视口'}</span>
+            {compareMode ? <Columns3 size={13} /> : <Maximize2 size={13} />}
+            <span>{compareMode ? 'A/B/C 三栏' : '单体精览'}</span>
           </button>
+
+          <div
+            className={`flex items-center rounded-full border p-0.5 text-[10px] font-bold ${
+              isDarkUi ? 'border-white/12 bg-white/5' : 'border-slate-900/12 bg-slate-900/5'
+            }`}
+          >
+            {TOD_OPTIONS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTimeOfDay(t.id)}
+                className={`rounded-full px-2 py-1 transition ${
+                  timeOfDay === t.id
+                    ? isDarkUi
+                      ? 'bg-white/20 text-white'
+                      : 'bg-slate-900 text-white'
+                    : 'opacity-70 hover:opacity-100'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
 
           <button
             type="button"
             onClick={() =>
-              setMapStyleOverride((cur) => {
-                const eff = cur ?? (timeOfDay === 'night' ? 'amap-dark' : 'amap-vivid');
-                return eff === 'amap-dark' ? 'amap-vivid' : 'amap-dark';
-              })
+              setMapStyleOverride((cur) =>
+                (cur ?? (timeOfDay === 'night' ? 'amap-dark' : 'amap-vivid')) === 'amap-dark'
+                  ? 'amap-vivid'
+                  : 'amap-dark',
+              )
             }
-            className="flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-white/5 text-[#e8e3d9] hover:bg-white/15"
-            title="切换浅/深底图"
+            className={`flex h-8 w-8 items-center justify-center rounded-full border ${
+              isDarkUi ? 'border-white/15 bg-white/10 text-amber-300' : 'border-slate-900/12 bg-slate-900/5 text-indigo-600'
+            }`}
+            title="切换深/浅底图"
           >
-            {effectiveMapStyle === 'amap-dark' ? (
-              <Sun className="h-3.5 w-3.5 text-[#e5cfa3]" />
-            ) : (
-              <Moon className="h-3.5 w-3.5 text-[#b6c6de]" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => rotateBy(90)}
-            className="flex items-center gap-1 rounded-full border border-white/15 bg-white/5 px-2.5 py-1.5 text-[11px] font-semibold text-[#e8e3d9] hover:bg-white/15"
-            title="旋转 90°"
-          >
-            <RotateCw className="h-3.5 w-3.5" />
-            <span>90°</span>
+            {isDarkUi ? <Sun size={14} /> : <Moon size={14} />}
           </button>
 
           <button
             type="button"
             onClick={() => setAutoOrbit((v) => !v)}
-            className={`flex items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+            className={`flex h-8 items-center gap-1 rounded-full border px-2.5 text-[11px] font-bold ${
               autoOrbit
-                ? 'border-[#d6c9b4]/70 bg-[#d6c9b4]/20 text-[#f4f1ea]'
-                : 'border-white/15 bg-white/5 text-[#e8e3d9] hover:bg-white/15'
+                ? 'border-emerald-500 bg-emerald-500/20 text-emerald-500'
+                : isDarkUi
+                  ? 'border-white/15 bg-white/8'
+                  : 'border-slate-900/12 bg-slate-900/5'
             }`}
           >
-            {autoOrbit ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-            <span>{autoOrbit ? '停止环绕' : '慢速环绕'}</span>
+            {autoOrbit ? <Pause size={12} /> : <Play size={12} />}
+            <RotateCw size={12} className={autoOrbit ? 'animate-spin' : ''} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onApplyStyle(selectedStyle);
+              onExit();
+            }}
+            className="h-8 rounded-full bg-indigo-600 px-3 text-[11px] font-extrabold text-white shadow hover:bg-indigo-500"
+          >
+            应用风格
           </button>
         </div>
-      </header>
+      </div>
 
-      {/* Control Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/8 bg-[#12161f]/75 px-3.5 py-2">
-        {/* Time-of-day selector */}
-        <div className="flex items-center gap-1.5">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-[#94a3b8]">
-            天光
-          </span>
-          {TOD_OPTIONS.map((opt) => (
+      {/* Quick Skyline Panorama Bar + Camera Presets */}
+      <div
+        className={`flex flex-wrap items-center gap-1.5 border-b px-3 py-1.5 text-[10px] ${
+          isDarkUi ? 'border-white/10 bg-slate-950/75' : 'border-slate-900/10 bg-white/82'
+        }`}
+      >
+        <span className="flex items-center gap-1 font-bold opacity-70">
+          <Compass size={12} /> 城市天际线：
+        </span>
+        {CITY_SKYLINE_PRESETS.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            onClick={() => {
+              const firstInCity = ARCHITECTURAL_ASSETS.find((a) => a.city === p.city);
+              if (firstInCity) setActiveLandmarkId(firstInCity.landmarkId);
+              const t = toMapCoord(p.coord, effectiveMapStyle);
+              jumpAllMaps({
+                center: [t.lng, t.lat],
+                zoom: p.zoom,
+                pitch: p.pitch,
+                bearing: p.bearing,
+              });
+            }}
+            className={`rounded-full border px-2.5 py-0.5 font-bold transition ${
+              isDarkUi
+                ? 'border-[#dfd3be]/35 bg-[#dfd3be]/12 text-[#f4f1ea] hover:bg-[#dfd3be]/22'
+                : 'border-slate-900/15 bg-slate-900/5 text-slate-800 hover:bg-slate-900/12'
+            }`}
+          >
+            {p.label}
+          </button>
+        ))}
+
+        <div className="ml-auto flex flex-wrap items-center gap-1">
+          {CAMERA_PRESETS.map((pr) => (
             <button
-              key={opt.id}
+              key={pr.id}
               type="button"
-              onClick={() => {
-                setTimeOfDay(opt.id);
-                setMapStyleOverride(null);
-              }}
-              className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
-                timeOfDay === opt.id
-                  ? 'border-[#d6c9b4]/80 bg-[#d6c9b4]/22 text-[#f7f4ee]'
-                  : 'border-white/10 bg-white/5 text-[#cbd5e1] hover:bg-white/10'
+              onClick={() => focusAsset(activeAsset, pr)}
+              className={`rounded-full border px-2 py-0.5 font-bold transition ${
+                isDarkUi
+                  ? 'border-white/12 bg-white/5 text-slate-200 hover:bg-white/15'
+                  : 'border-slate-900/12 bg-white text-slate-700 hover:bg-slate-100'
               }`}
             >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Camera & LOD presets */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-[#94a3b8]">
-            视角 / LOD
-          </span>
-          {CAMERA_PRESETS.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => applyCameraPreset(p)}
-              className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[10px] font-semibold text-[#cbd5e1] hover:border-white/25 hover:bg-white/10"
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Style selector pills (for single view or selecting active scheme to apply) */}
-        <div className="flex items-center gap-1.5">
-          {ARCH_STYLE_META.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              onClick={() => setSelectedStyle(m.id)}
-              className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-semibold transition ${
-                selectedStyle === m.id
-                  ? 'border-[#d6c9b4]/80 bg-white/15 text-[#f7f4ee]'
-                  : 'border-white/10 bg-white/5 text-[#cbd5e1] hover:bg-white/10'
-              }`}
-            >
-              <span
-                className="h-2.5 w-2.5 rounded-full border border-white/30"
-                style={{ background: m.swatch }}
-              />
-              <span>{m.code}. {m.name}</span>
+              {pr.label}
             </button>
           ))}
         </div>
       </div>
 
-      {/* Synchronized MapLibre 3D Stage */}
-      <div className="relative flex-1 overflow-hidden p-2.5">
-        {compareMode ? (
-          <div className="grid h-full w-full grid-cols-1 gap-2.5 md:grid-cols-3">
-            {ARCH_STYLE_META.map((m) => (
-              <SyncMapViewport
-                key={m.id}
-                styleId={m.id}
-                timeOfDay={timeOfDay}
-                mapStyle={effectiveMapStyle}
-                initialCamera={hudCam}
-                label={`${m.code}. ${m.name}`}
-                composition={m.composition}
-                selected={selectedStyle === m.id}
-                onSelect={() => setSelectedStyle(m.id)}
-                onRegisterMap={handleRegisterMap}
-                onCameraMove={handleCameraMove}
-              />
-            ))}
-          </div>
-        ) : (
-          <div className="h-full w-full">
+      {/* Main Content Area: Sidebar Asset Browser + 3D Stage */}
+      <div className="relative flex flex-1 overflow-hidden">
+        {sidebarOpen && (
+          <aside
+            className={`flex w-64 shrink-0 flex-col border-r ${
+              isDarkUi
+                ? 'border-white/10 bg-slate-950/90 text-slate-100'
+                : 'border-slate-900/10 bg-white/95 text-slate-900'
+            }`}
+          >
+            {/* City Filter Chips */}
+            <div className="flex flex-wrap gap-1 border-b border-current/10 p-2">
+              {CITY_FILTERS.map((cf) => (
+                <button
+                  key={cf.id}
+                  type="button"
+                  onClick={() => setCityFilter(cf.id)}
+                  className={`rounded-full border px-2 py-0.5 text-[10px] font-bold transition ${
+                    cityFilter === cf.id
+                      ? isDarkUi
+                        ? 'border-[#dfd3be] bg-[#dfd3be]/22 text-white'
+                        : 'border-slate-900 bg-slate-900 text-white'
+                      : isDarkUi
+                        ? 'border-white/12 bg-white/5 text-slate-300'
+                        : 'border-slate-900/10 bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {cf.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Category Filter Chips */}
+            <div className="flex flex-wrap gap-1 border-b border-current/10 px-2 py-1.5">
+              {CATEGORY_FILTERS.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setCategoryFilter(cat.id)}
+                  className={`rounded-md px-1.5 py-0.5 text-[9px] font-semibold transition ${
+                    categoryFilter === cat.id
+                      ? 'bg-indigo-600 text-white'
+                      : isDarkUi
+                        ? 'bg-white/8 text-slate-300 hover:bg-white/15'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Scrollable Landmark List */}
+            <div className="flex-1 space-y-1 overflow-y-auto p-2">
+              {filteredAssets.map((asset) => {
+                const isSel = asset.landmarkId === activeAsset.landmarkId;
+                const lm = MAP_LANDMARKS.find((l) => l.id === asset.landmarkId);
+                return (
+                  <button
+                    key={asset.landmarkId}
+                    type="button"
+                    onClick={() => focusAsset(asset)}
+                    className={`flex w-full items-center gap-2 rounded-xl border p-1.5 text-left transition ${
+                      isSel
+                        ? isDarkUi
+                          ? 'border-[#dfd3be] bg-[#dfd3be]/18'
+                          : 'border-indigo-500 bg-indigo-50'
+                        : isDarkUi
+                          ? 'border-white/8 bg-white/5 hover:bg-white/10'
+                          : 'border-slate-900/8 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <div
+                      className="h-9 w-9 shrink-0 rounded-lg bg-slate-900/10 p-1"
+                      dangerouslySetInnerHTML={{
+                        __html: lm ? renderLandmarkSvg(lm.artId) : '',
+                      }}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate text-[11px] font-bold">{asset.name}</span>
+                        <span className="shrink-0 rounded bg-emerald-500/20 px-1 py-0 text-[8px] font-bold text-emerald-500">
+                          3D
+                        </span>
+                      </div>
+                      <div className="truncate text-[9px] opacity-65">
+                        {asset.city} · {asset.realHeightMeters}m · {getCategoryLabel(asset.category)}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </aside>
+        )}
+
+        {/* 3D Viewport(s) */}
+        <div className="relative flex-1 p-2">
+          {compareMode ? (
+            <div className="grid h-full w-full grid-cols-1 gap-2 lg:grid-cols-3">
+              {ARCH_STYLE_META.map((m) => (
+                <SyncMapViewport
+                  key={m.id}
+                  styleId={m.id}
+                  timeOfDay={timeOfDay}
+                  mapStyle={effectiveMapStyle}
+                  initialCamera={hudCam}
+                  label={`${m.code}. ${m.name}`}
+                  composition={m.composition}
+                  selected={selectedStyle === m.id}
+                  onSelect={() => setSelectedStyle(m.id)}
+                  onRegisterMap={handleRegisterMap}
+                  onCameraMove={handleCameraMove}
+                />
+              ))}
+            </div>
+          ) : (
             <SyncMapViewport
-              key={selectedMeta.id}
-              styleId={selectedMeta.id}
+              key="gallery-single"
+              styleId={selectedStyle}
               timeOfDay={timeOfDay}
               mapStyle={effectiveMapStyle}
               initialCamera={hudCam}
-              label={`${selectedMeta.code}. ${selectedMeta.name}`}
-              composition={selectedMeta.composition}
+              label={`${activeAsset.city} · ${activeAsset.name} (${activeAsset.realHeightMeters}m)`}
+              composition={activeAsset.architectNote ?? '真实三维微缩建筑'}
               selected
               onRegisterMap={handleRegisterMap}
               onCameraMove={handleCameraMove}
             />
-          </div>
-        )}
+          )}
 
-        {/* Live Telemetry Pill */}
-        <div className="pointer-events-none absolute bottom-5 left-5 flex items-center gap-2 rounded-full border border-white/15 bg-[#12161f]/80 px-3 py-1 text-[10px] font-medium text-[#cbd5e1] backdrop-blur-md">
-          <Compass className="h-3 w-3 text-[#d6c9b4]" />
-          <span>z{hudCam.zoom.toFixed(2)}</span>
-          <span>·</span>
-          <span>俯仰 {Math.round(hudCam.pitch)}°</span>
-          <span>·</span>
-          <span>方位 {Math.round(hudCam.bearing)}°</span>
-          <span>·</span>
-          <span className="text-[#f4f1ea]">
-            LOD: {lod === 'near' ? '近距精细' : lod === 'mid' ? '中距微缩' : '远距轮廓'}
-          </span>
+          {/* Floating Old 2D SVG vs New 3D Spec & Telemetry Card */}
+          <div
+            className={`pointer-events-auto absolute bottom-4 right-4 z-[10] w-64 rounded-2xl border p-2.5 shadow-2xl backdrop-blur-xl ${
+              isDarkUi
+                ? 'border-white/15 bg-slate-950/90 text-slate-100'
+                : 'border-slate-900/15 bg-white/94 text-slate-900'
+            }`}
+          >
+            <div className="flex items-start gap-2.5">
+              <div className="flex flex-col items-center">
+                <div
+                  className="h-12 w-12 rounded-xl border border-current/15 bg-slate-900/10 p-1"
+                  dangerouslySetInnerHTML={{
+                    __html: activeMeta ? renderLandmarkSvg(activeMeta.artId) : '',
+                  }}
+                />
+                <span className="mt-0.5 text-[8px] font-bold opacity-60">旧 2D SVG</span>
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="truncate text-xs font-black">{activeAsset.name}</span>
+                  <span className="rounded bg-emerald-500/20 px-1 text-[8px] font-bold text-emerald-500">
+                    已升级 3D
+                  </span>
+                </div>
+                <div className="mt-0.5 text-[10px] leading-snug opacity-75">
+                  {activeAsset.architectNote ?? activeMeta?.tagline}
+                </div>
+                <div className="mt-1 font-mono text-[9px] font-bold opacity-80">
+                  {activeAsset.city} · {activeAsset.realHeightMeters}m · LOD:{activeLod.toUpperCase()}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-2 grid grid-cols-3 gap-1 border-t border-current/10 pt-1.5 text-center font-mono text-[9px]">
+              <div className="rounded bg-current/5 py-0.5">
+                <div className="opacity-60">FAR</div>
+                <div className="font-bold">{activeStats.far.tris}Δ</div>
+              </div>
+              <div className="rounded bg-current/5 py-0.5">
+                <div className="opacity-60">MID</div>
+                <div className="font-bold">{activeStats.mid.tris}Δ</div>
+              </div>
+              <div className="rounded bg-current/5 py-0.5">
+                <div className="opacity-60">NEAR</div>
+                <div className="font-bold">{activeStats.near.tris}Δ</div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
-
-      {/* Footer Apply Bar */}
-      <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-[#12161f]/95 px-4 py-2.5">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span
-            className="h-5 w-5 shrink-0 rounded-full border border-white/30"
-            style={{ background: selectedMeta.swatch }}
-          />
-          <div className="min-w-0">
-            <div className="truncate text-xs font-bold text-[#f4f1ea]">
-              当前选中：{selectedMeta.code}. {selectedMeta.name}（{selectedMeta.enName}）
-            </div>
-            <div className="truncate text-[10px] text-[#94a3b8]">
-              {selectedMeta.shortDesc} · 拖动/右键旋转任意视口将实时同步全部视图
-            </div>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={() => onApplyStyle(selectedStyle)}
-          className="rounded-full border border-[#e3d7c3]/70 bg-[#dfd3be] px-4 py-2 text-xs font-bold text-[#141821] shadow-sm transition hover:brightness-105 active:scale-[0.98]"
-        >
-          应用此建筑风格到地图
-        </button>
-      </footer>
     </div>
   );
 };

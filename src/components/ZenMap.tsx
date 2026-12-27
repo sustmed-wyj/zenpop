@@ -52,7 +52,7 @@ import {
 import {
   ARCHITECTURAL_ASSETS,
   ARCHITECTURAL_LANDMARK_IDS,
-} from '../landmarks3d/pingAnTower';
+} from '../landmarks3d/registry';
 import { ArchitecturalLandmarkLayer } from '../landmarks3d/customLayer';
 
 interface ZenMapProps {
@@ -1169,7 +1169,10 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     const syncLandmarkZoomClass = () => {
       const wrapEl = wrapperRef.current;
       if (!wrapEl) return;
-      wrapEl.classList.toggle('zen-hide-landmarks', map.getZoom() < 9.5);
+      const z = map.getZoom();
+      wrapEl.classList.toggle('zen-hide-landmarks', z < 5.5);
+      wrapEl.classList.toggle('zen-landmarks-far-lod', z < 10.2);
+      wrapEl.classList.toggle('zen-landmarks-3d-active', z >= 10.2);
     };
 
     map.on('load', () => {
@@ -1677,8 +1680,9 @@ export const ZenMap: React.FC<ZenMapProps> = ({
       const html = is3D
         ? `
         <div class="zen-landmark-inner zen-landmark-3d">
+          <div class="zen-landmark-svg zen-landmark-far-svg">${renderLandmarkSvg(lm.artId)}</div>
           <div class="zen-landmark-3d-dot"></div>
-          <div class="zen-landmark-3d-label">${escapeHtml(lm.name)}${isVisited ? ' ✓' : ''}</div>
+          <div class="zen-landmark-3d-label">${lm.kind === 'university' ? '🎓 ' : ''}${escapeHtml(lm.name)}${isVisited ? ' ✓' : ''}</div>
         </div>
       `
         : `

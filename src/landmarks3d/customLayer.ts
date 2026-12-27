@@ -207,6 +207,10 @@ export class ArchitecturalLandmarkLayer implements CustomLayerInterface {
         'u_matLouver',
         'u_matSkylight',
         'u_matPlinth',
+        'u_matTerracotta',
+        'u_matGlazedGold',
+        'u_matCobaltTile',
+        'u_matRosePearl',
       ]) {
         this.solidUniforms[name] = gl.getUniformLocation(this.solidProg, name);
       }
@@ -273,14 +277,21 @@ export class ArchitecturalLandmarkLayer implements CustomLayerInterface {
     if (!map || !this.config.visible || !this.solidProg) return;
 
     const zoom = map.getZoom();
-    if (zoom < 9.5) return;
+    if (zoom < 10.0) return;
 
     const tier = selectArchLod(zoom);
     this.activeLod = tier;
 
-    // Gentle opacity fade-in between zoom 9.5 and 10.6 so distant landmarks appear gracefully
-    const opacity = Math.max(0, Math.min(1, (zoom - 9.5) / 1.1));
+    // Gentle opacity fade-in between zoom 10.0 and 11.0 so distant landmarks hand off cleanly from 2D SVG
+    const opacity = Math.max(0, Math.min(1, (zoom - 10.0) / 1.0));
     if (opacity < 0.02) return;
+
+    // Viewport bounds culling padded by ±0.15° so tall skyscrapers never pop at viewport edges
+    const bounds = map.getBounds();
+    const minLng = bounds.getWest() - 0.15;
+    const maxLng = bounds.getEast() + 0.15;
+    const minLat = bounds.getSouth() - 0.15;
+    const maxLat = bounds.getNorth() + 0.15;
 
     const isDarkMap = this.config.mapStyle === 'amap-dark';
     const tod: ArchTimeOfDay =
@@ -309,12 +320,21 @@ export class ArchitecturalLandmarkLayer implements CustomLayerInterface {
     gl.disable(gl.CULL_FACE);
 
     for (const asset of this.assets) {
+      const anchored = toMapCoord(asset.coord, this.config.mapStyle);
+      if (
+        anchored.lng < minLng ||
+        anchored.lng > maxLng ||
+        anchored.lat < minLat ||
+        anchored.lat > maxLat
+      ) {
+        continue;
+      }
+
       const gpu = this.getOrBuildGpuBuffers(gl, asset, tier);
       if (!gpu) continue;
 
-      const anchored = toMapCoord(asset.coord, this.config.mapStyle);
       const mc = maplibregl.MercatorCoordinate.fromLngLat([anchored.lng, anchored.lat], 0);
-      const scale = mc.meterInMercatorCoordinateUnits();
+      const scale = mc.meterInMercatorCoordinateUnits() * (asset.miniatureScale ?? 1.0);
       const bearingRad = (asset.bearingDeg * Math.PI) / 180;
 
       buildModelMatrixD(mc.x, mc.y, mc.z, scale, bearingRad, this.modelMat);
@@ -403,13 +423,26 @@ export class ArchitecturalLandmarkLayer implements CustomLayerInterface {
       gl.uniform1f(u.u_heightMeters, asset.realHeightMeters);
       gl.uniform1f(u.u_darkCssFilter, isDarkMap ? 1.0 : 0.0);
 
-      gl.uniform3f(u.u_matGlass, lighting.matGlass[0], lighting.matGlass[1], lighting.matGlass[2]);
-      gl.uniform3f(u.u_matSteel, lighting.matSteel[0], lighting.matSteel[1], lighting.matSteel[2]);
-      gl.uniform3f(u.u_matStone, lighting.matStone[0], lighting.matStone[1], lighting.matStone[2]);
+      const tint = asset.paletteTint;
+      const gCol = tint?.glass ?? lighting.matGlass;
+      const stCol = tint?.steel ?? lighting.matSteel;
+      const snCol = tint?.stone ?? lighting.matStone;
+      const tcCol = tint?.terracotta ?? lighting.matTerracotta;
+      const ggCol = tint?.glazedGold ?? lighting.matGlazedGold;
+      const ctCol = tint?.cobaltTile ?? lighting.matCobaltTile;
+      const rpCol = tint?.rosePearl ?? lighting.matRosePearl;
+
+      gl.uniform3f(u.u_matGlass, gCol[0], gCol[1], gCol[2]);
+      gl.uniform3f(u.u_matSteel, stCol[0], stCol[1], stCol[2]);
+      gl.uniform3f(u.u_matStone, snCol[0], snCol[1], snCol[2]);
       gl.uniform3f(u.u_matConcrete, lighting.matConcrete[0], lighting.matConcrete[1], lighting.matConcrete[2]);
       gl.uniform3f(u.u_matLouver, lighting.matLouver[0], lighting.matLouver[1], lighting.matLouver[2]);
       gl.uniform3f(u.u_matSkylight, lighting.matSkylight[0], lighting.matSkylight[1], lighting.matSkylight[2]);
       gl.uniform3f(u.u_matPlinth, lighting.matPlinth[0], lighting.matPlinth[1], lighting.matPlinth[2]);
+      gl.uniform3f(u.u_matTerracotta, tcCol[0], tcCol[1], tcCol[2]);
+      gl.uniform3f(u.u_matGlazedGold, ggCol[0], ggCol[1], ggCol[2]);
+      gl.uniform3f(u.u_matCobaltTile, ctCol[0], ctCol[1], ctCol[2]);
+      gl.uniform3f(u.u_matRosePearl, rpCol[0], rpCol[1], rpCol[2]);
 
       gl.drawElements(gl.TRIANGLES, gpu.solidIndexCount, gl.UNSIGNED_SHORT, 0);
     }

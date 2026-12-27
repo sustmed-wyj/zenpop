@@ -39,6 +39,10 @@ import { evalThinFilmColor } from '../../trails/palettes';
 import { buildTrailSamples } from '../../trails/geometry';
 import { DEFAULT_TRAIL_PARAMS } from '../../trails/types';
 import { PING_AN_ASSET } from '../../landmarks3d/pingAnTower';
+import {
+  ARCHITECTURAL_ASSETS,
+  ARCHITECTURAL_LANDMARK_IDS,
+} from '../../landmarks3d/registry';
 import { DiscreteMotionEmitter } from '../../motionV4/emitter';
 import { DEFAULT_MOTION_V4_PARAMS, resolveAvatarMotionSkin } from '../../motionV4/types';
 import { getArchLightingConfig, resolveAutoTimeOfDay } from '../../landmarks3d/lighting';
@@ -790,8 +794,8 @@ describe('weather code normalization & motion trails', () => {
 });
 
 describe('miniature landmarks & universities', () => {
-  it('includes 24 landmarks including the 4 requested universities and iconic towers', () => {
-    expect(MAP_LANDMARKS).toHaveLength(24);
+  it('includes 33 landmarks including the 4 requested universities and iconic skyline towers', () => {
+    expect(MAP_LANDMARKS).toHaveLength(33);
     const names = MAP_LANDMARKS.map((l) => l.name);
     expect(names).toContain('东方明珠塔');
     expect(names).toContain('广州塔');
@@ -1306,5 +1310,51 @@ describe('V4 discrete personalized motion engine', () => {
     expect(resolveAvatarMotionSkin('🐻', 'auto')).toBe('impression');
     expect(resolveAvatarMotionSkin('😎', 'auto')).toBe('stardust');
     expect(resolveAvatarMotionSkin('🐱', 'pixel')).toBe('pixel');
+  });
+});
+
+describe('33-landmark global 3D asset registry (99 LOD meshes)', () => {
+  it('upgrades 100% of MAP_LANDMARKS (33/33) to valid WebGL1 3D meshes with zero NaNs', () => {
+    expect(MAP_LANDMARKS.length).toBe(33);
+    expect(ARCHITECTURAL_ASSETS.length).toBe(33);
+    expect(ARCHITECTURAL_LANDMARK_IDS.size).toBe(33);
+
+    for (const lm of MAP_LANDMARKS) {
+      expect(ARCHITECTURAL_LANDMARK_IDS.has(lm.id)).toBe(true);
+    }
+
+    let badFloats = 0;
+    let badIndices = 0;
+    let maxVerts = 0;
+    for (const asset of ARCHITECTURAL_ASSETS) {
+      for (const tier of ['far', 'mid', 'near'] as const) {
+        const bundle = asset.buildLod(tier);
+        expect(bundle.solid.vertexCount).toBeGreaterThan(12);
+        expect(bundle.solid.vertexCount).toBeLessThan(65535);
+        expect(bundle.solid.triangleCount).toBeGreaterThanOrEqual(8);
+        expect(bundle.solid.indices.length).toBe(bundle.solid.triangleCount * 3);
+        if (bundle.solid.vertexCount > maxVerts) maxVerts = bundle.solid.vertexCount;
+
+        const verts = bundle.solid.vertices;
+        for (let i = 0; i < verts.length; i++) {
+          if (!Number.isFinite(verts[i])) badFloats++;
+        }
+        const idx = bundle.solid.indices;
+        for (let i = 0; i < idx.length; i++) {
+          if (idx[i] >= bundle.solid.vertexCount) badIndices++;
+        }
+        expect(bundle.shadowVertices.length).toBeGreaterThanOrEqual(20);
+        expect(bundle.shadowIndices.length).toBeGreaterThanOrEqual(6);
+      }
+    }
+    expect(badFloats).toBe(0);
+    expect(badIndices).toBe(0);
+    expect(maxVerts).toBeLessThan(65535);
+  });
+
+  it('preserves Shenzhen Ping An FC 599.1m benchmark intact', () => {
+    expect(PING_AN_ASSET.realHeightMeters).toBe(599.1);
+    const pa = ARCHITECTURAL_ASSETS.find((a) => a.landmarkId === 'lm-pingan-fc');
+    expect(pa?.realHeightMeters).toBe(599.1);
   });
 });

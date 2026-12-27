@@ -2801,12 +2801,9 @@ export function App() {
         onOpenTrailLab={() => setShowTrailLab(true)}
         onFlyToLandmark={(lm) => {
           setShowLandmarks(true);
-          if (lm.id === 'lm-pingan-fc') {
-            flyTo({ lat: lm.coord.lat + 0.0022, lng: lm.coord.lng }, 15.0, 54);
-          } else {
-            flyTo(lm.coord, 14.8);
-          }
-          showToast(`已飞往「${lm.name}」${lm.kind === 'university' ? '🎓' : lm.id === 'lm-pingan-fc' ? '🏛️' : '🗼'}`);
+          setPitch3d(true);
+          flyTo({ lat: lm.coord.lat + 0.0022, lng: lm.coord.lng }, 14.65, 54);
+          showToast(`已飞往「${lm.name}」${lm.kind === 'university' ? '🎓' : '🏛️'}`);
         }}
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackup}

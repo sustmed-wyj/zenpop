@@ -739,6 +739,21 @@
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
 }
 
+/* Seamless 2D SVG (far zoom < 10.2) <-> real 3D WebGL (zoom >= 10.2) LOD handoff */
+.zen-landmarks-3d-active .zen-landmark-far-svg {
+  display: none;
+}
+
+.zen-landmarks-far-lod .zen-landmark-far-svg {
+  width: 38px;
+  height: 38px;
+  margin-bottom: 1px;
+}
+
+.zen-landmarks-far-lod .zen-landmark-3d-dot {
+  display: none;
+}
+
 .zen-landmark-3d-label {
   padding: 2px 7px;
   border-radius: 999px;

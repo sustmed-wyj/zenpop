@@ -26,6 +26,10 @@ export interface ArchLightingConfig {
   matLouver: RGB;
   matSkylight: RGB;
   matPlinth: RGB;
+  matTerracotta: RGB;
+  matGlazedGold: RGB;
+  matCobaltTile: RGB;
+  matRosePearl: RGB;
   atmosphereTint: RGB;
 }
 
@@ -45,6 +49,10 @@ const STYLE_MATERIALS: Record<
     louver: RGB;
     skylight: RGB;
     plinth: RGB;
+    terracotta: RGB;
+    glazedGold: RGB;
+    cobaltTile: RGB;
+    rosePearl: RGB;
     mullion: number;
     spec: number;
     sat: number;
@@ -60,6 +68,10 @@ const STYLE_MATERIALS: Record<
     louver: [0.27, 0.30, 0.34],     // crisp recessed dark slate louvers
     skylight: [0.68, 0.77, 0.83],   // pale sky-reflecting atrium glazing
     plinth: [0.58, 0.56, 0.53],     // grounding warm granite plinth
+    terracotta: [0.66, 0.36, 0.31], // restrained heritage vermilion / brick
+    glazedGold: [0.76, 0.61, 0.33], // muted museum imperial ochre roof tile
+    cobaltTile: [0.27, 0.39, 0.58], // calm Prussian-cobalt temple tile
+    rosePearl: [0.78, 0.56, 0.63],  // refined dusty-rose anodized sphere shell
     mullion: 0.92,
     spec: 0.52,
     sat: 0.96,
@@ -74,6 +86,10 @@ const STYLE_MATERIALS: Record<
     louver: [0.46, 0.49, 0.52],     // soft calm recessed gray bands
     skylight: [0.82, 0.87, 0.90],   // frosty diffused skylight
     plinth: [0.76, 0.74, 0.71],     // subtle linen-stone plaza
+    terracotta: [0.74, 0.51, 0.46], // pale Nordic clay terracotta
+    glazedGold: [0.83, 0.73, 0.51], // soft brushed champagne ochre
+    cobaltTile: [0.43, 0.52, 0.66], // calm Nordic slate-blue tile
+    rosePearl: [0.85, 0.69, 0.73],  // muted frosted rose quartz aluminum
     mullion: 0.44,
     spec: 0.26,
     sat: 0.66,
@@ -88,6 +104,10 @@ const STYLE_MATERIALS: Record<
     louver: [0.34, 0.38, 0.44],     // restrained slate-blue refuge louvers
     skylight: [0.76, 0.83, 0.88],   // soft airy atrium roof
     plinth: [0.66, 0.64, 0.61],     // anchored warm plaza granite
+    terracotta: [0.69, 0.39, 0.34], // warm muted vermilion plaster / Minnan brick
+    glazedGold: [0.79, 0.64, 0.35], // luminous warm imperial ochre / bronze roof
+    cobaltTile: [0.29, 0.42, 0.63], // mineral cobalt glazed roof tile
+    rosePearl: [0.81, 0.59, 0.66],  // restrained pearlescent rose-mauve shell
     mullion: 0.70,
     spec: 0.44,
     sat: 0.88,
@@ -255,5 +275,9 @@ export function getArchLightingConfig(
     matLouver: mat.louver,
     matSkylight: mat.skylight,
     matPlinth: mat.plinth,
+    matTerracotta: mat.terracotta,
+    matGlazedGold: mat.glazedGold,
+    matCobaltTile: mat.cobaltTile,
+    matRosePearl: mat.rosePearl,
   };
 }
