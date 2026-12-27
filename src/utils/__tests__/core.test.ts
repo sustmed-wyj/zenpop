@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+﻿import { describe, expect, it } from 'vitest';
 import {
   computeMidpoint,
   distanceMeters,
@@ -39,6 +39,8 @@ import { evalThinFilmColor } from '../../trails/palettes';
 import { buildTrailSamples } from '../../trails/geometry';
 import { DEFAULT_TRAIL_PARAMS } from '../../trails/types';
 import { PING_AN_ASSET } from '../../landmarks3d/pingAnTower';
+import { DiscreteMotionEmitter } from '../../motionV4/emitter';
+import { DEFAULT_MOTION_V4_PARAMS, resolveAvatarMotionSkin } from '../../motionV4/types';
 import { getArchLightingConfig, resolveAutoTimeOfDay } from '../../landmarks3d/lighting';
 import { selectArchLod } from '../../landmarks3d/customLayer';
 import {
@@ -1017,5 +1019,292 @@ describe('Living Motion V3.0 trail engine', () => {
       project,
     );
     expect(gone).toHaveLength(0);
+  });
+});
+
+describe('V4 discrete personalized motion engine', () => {
+  const project = (lng: number, lat: number) => ({
+    x: (lng - 114.05) * 40000,
+    y: -(lat - 22.54) * 40000,
+  });
+
+  it('enforces maxAlivePerChar hard cap across long motion sequences', () => {
+    const emitter = new DiscreteMotionEmitter();
+    const params = { ...DEFAULT_MOTION_V4_PARAMS, maxAlivePerChar: 7 };
+    let nowMs = 1000;
+    for (let i = 0; i < 100; i++) {
+      nowMs += 90;
+      const lng = 114.05 + i * 0.00045;
+      const list = emitter.update(
+        [
+          {
+            id: 'c1',
+            name: '糖糖',
+            emoji: '🐱',
+            skin: 'auto',
+            primaryHex: '#f472b6',
+            secondaryHex: '#a855f7',
+            coord: { lat: 22.54, lng },
+            headingDeg: 90,
+            speedKmh: 20,
+          },
+        ],
+        nowMs,
+        project,
+        params,
+      );
+      expect(list.length).toBeLessThanOrEqual(7);
+    }
+    expect(emitter.getParticles('c1').length).toBeGreaterThan(0);
+  });
+
+  it('keeps sibling particles non-collinear and spaced with negative space', () => {
+    const emitter = new DiscreteMotionEmitter();
+    const D = DEFAULT_MOTION_V4_PARAMS.avatarDiameterPx;
+    let nowMs = 1000;
+    for (let i = 0; i < 30; i++) {
+      nowMs += 180;
+      emitter.update(
+        [
+          {
+            id: 'space-test',
+            name: '林林',
+            emoji: '🐰',
+            skin: 'petal',
+            primaryHex: '#34d399',
+            secondaryHex: '#06b6d4',
+            coord: { lat: 22.54, lng: 114.05 + i * 0.0005 },
+            headingDeg: 90,
+            speedKmh: 18,
+          },
+        ],
+        nowMs,
+        project,
+        DEFAULT_MOTION_V4_PARAMS,
+      );
+    }
+    const pts = emitter.getParticles('space-test');
+    expect(pts.length).toBeGreaterThanOrEqual(2);
+    for (const p of pts) {
+      expect(Math.abs(p.offsetPxY)).toBeGreaterThanOrEqual(
+        DEFAULT_MOTION_V4_PARAMS.spreadMinD * D * 0.85,
+      );
+    }
+    const stats = emitter.getSpatialStats();
+    expect(stats.avgSpacingD).toBeGreaterThanOrEqual(DEFAULT_MOTION_V4_PARAMS.minSpacingD * 0.7);
+  });
+
+  it('prevents trail elongation into a long line at high driving speed (46 km/h)', () => {
+    const emitter = new DiscreteMotionEmitter();
+    const params = { ...DEFAULT_MOTION_V4_PARAMS, spanD: 2.1, maxAlivePerChar: 7 };
+    let nowMs = 1000;
+    for (let i = 0; i < 40; i++) {
+      nowMs += 140;
+      emitter.update(
+        [
+          {
+            id: 'fast',
+            name: '阿泽',
+            emoji: '🦊',
+            skin: 'pop',
+            primaryHex: '#fb923c',
+            secondaryHex: '#f43f5e',
+            coord: { lat: 22.54, lng: 114.05 + i * 0.0012 },
+            headingDeg: 90,
+            speedKmh: 46,
+          },
+        ],
+        nowMs,
+        project,
+        params,
+      );
+    }
+    const stats = emitter.getSpatialStats();
+    expect(emitter.getParticles('fast').length).toBeLessThanOrEqual(7);
+    expect(stats.maxSpanD).toBeLessThanOrEqual(params.spanD * 1.15);
+  });
+
+  it('rejects abnormal GPS jumps (> 1.2 km) without spawning bridge particles', () => {
+    const emitter = new DiscreteMotionEmitter();
+    emitter.update(
+      [
+        {
+          id: 'jump',
+          name: '我',
+          emoji: '😎',
+          skin: 'stardust',
+          primaryHex: '#6366f1',
+          secondaryHex: '#ec4899',
+          coord: { lat: 22.54, lng: 114.05 },
+          headingDeg: 90,
+          speedKmh: 20,
+        },
+      ],
+      1000,
+      project,
+    );
+    const afterJump = emitter.update(
+      [
+        {
+          id: 'jump',
+          name: '我',
+          emoji: '😎',
+          skin: 'stardust',
+          primaryHex: '#6366f1',
+          secondaryHex: '#ec4899',
+          coord: { lat: 22.56, lng: 114.08 }, // ~3.8 km jump
+          headingDeg: 90,
+          speedKmh: 20,
+        },
+      ],
+      1400,
+      project,
+    );
+    expect(afterJump).toHaveLength(0);
+  });
+
+  it('stops spawning when stationary and fades active particles cleanly to zero', () => {
+    const emitter = new DiscreteMotionEmitter();
+    let nowMs = 1000;
+    for (let i = 0; i < 12; i++) {
+      nowMs += 200;
+      emitter.update(
+        [
+          {
+            id: 'stop-test',
+            name: '大宇',
+            emoji: '🐻',
+            skin: 'impression',
+            primaryHex: '#fbbf24',
+            secondaryHex: '#10b981',
+            coord: { lat: 22.54, lng: 114.05 + i * 0.00055 },
+            headingDeg: 90,
+            speedKmh: 16,
+          },
+        ],
+        nowMs,
+        project,
+      );
+    }
+    const countBeforeStop = emitter.getParticles('stop-test').length;
+    expect(countBeforeStop).toBeGreaterThan(0);
+
+    const endCoord = { lat: 22.54, lng: 114.05 + 11 * 0.00055 };
+    const afterStopEarly = emitter.update(
+      [
+        {
+          id: 'stop-test',
+          name: '大宇',
+          emoji: '🐻',
+          skin: 'impression',
+          primaryHex: '#fbbf24',
+          secondaryHex: '#10b981',
+          coord: endCoord,
+          headingDeg: 90,
+          speedKmh: 0,
+        },
+      ],
+      nowMs + 100,
+      project,
+    );
+    expect(afterStopEarly.length).toBeLessThanOrEqual(countBeforeStop);
+
+    const afterDecay = emitter.update(
+      [
+        {
+          id: 'stop-test',
+          name: '大宇',
+          emoji: '🐻',
+          skin: 'impression',
+          primaryHex: '#fbbf24',
+          secondaryHex: '#10b981',
+          coord: endCoord,
+          headingDeg: 90,
+          speedKmh: 0,
+        },
+      ],
+      nowMs + DEFAULT_MOTION_V4_PARAMS.lifeMaxMs + 200,
+      project,
+    );
+    expect(afterDecay).toHaveLength(0);
+  });
+
+  it('keeps spawned particle visual properties deterministic across frames', () => {
+    const emitter = new DiscreteMotionEmitter();
+    emitter.update(
+      [
+        {
+          id: 'det',
+          name: '我',
+          emoji: '😎',
+          skin: 'pixel',
+          primaryHex: '#38bdf8',
+          secondaryHex: '#34d399',
+          coord: { lat: 22.54, lng: 114.05 },
+          headingDeg: 90,
+          speedKmh: 20,
+        },
+      ],
+      1000,
+      project,
+    );
+    const list1 = emitter.update(
+      [
+        {
+          id: 'det',
+          name: '我',
+          emoji: '😎',
+          skin: 'pixel',
+          primaryHex: '#38bdf8',
+          secondaryHex: '#34d399',
+          coord: { lat: 22.54, lng: 114.0506 },
+          headingDeg: 90,
+          speedKmh: 20,
+        },
+      ],
+      1350,
+      project,
+    );
+    expect(list1.length).toBeGreaterThan(0);
+    const snap = {
+      id: list1[0].id,
+      sizeD: list1[0].sizeD,
+      variant: list1[0].shapeVariant,
+      rot: list1[0].rotationRad,
+      color: list1[0].colorHex,
+    };
+    const list2 = emitter.update(
+      [
+        {
+          id: 'det',
+          name: '我',
+          emoji: '😎',
+          skin: 'pixel',
+          primaryHex: '#38bdf8',
+          secondaryHex: '#34d399',
+          coord: { lat: 22.54, lng: 114.0508 },
+          headingDeg: 90,
+          speedKmh: 20,
+        },
+      ],
+      1420,
+      project,
+    );
+    const same = list2.find((p) => p.id === snap.id);
+    expect(same).toBeDefined();
+    expect(same?.sizeD).toBe(snap.sizeD);
+    expect(same?.shapeVariant).toBe(snap.variant);
+    expect(same?.rotationRad).toBe(snap.rot);
+    expect(same?.colorHex).toBe(snap.color);
+  });
+
+  it('resolves avatar-matched personal motion skins and respects explicit overrides', () => {
+    expect(resolveAvatarMotionSkin('🐱', 'auto')).toBe('pawprints');
+    expect(resolveAvatarMotionSkin('🦊', 'auto')).toBe('fox-ember');
+    expect(resolveAvatarMotionSkin('🐰', 'auto')).toBe('petal');
+    expect(resolveAvatarMotionSkin('🐼', 'auto')).toBe('bamboo-ink');
+    expect(resolveAvatarMotionSkin('🐻', 'auto')).toBe('impression');
+    expect(resolveAvatarMotionSkin('😎', 'auto')).toBe('stardust');
+    expect(resolveAvatarMotionSkin('🐱', 'pixel')).toBe('pixel');
   });
 });

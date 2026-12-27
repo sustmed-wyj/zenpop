@@ -25,6 +25,7 @@ import { getTrailSkinMeta, type TrailSkinId } from './trails/types';
 import { LandmarkDesignLab } from './lab/LandmarkDesignLab';
 import { VisualComparisonGallery } from './lab/VisualComparisonGallery';
 import { getTrailV3Asset, type TrailV3SchemeId } from './trailsV3/types';
+import { getMotionSkinV4Meta, type MotionSkinV4Id } from './motionV4/types';
 import {
   type ArchLightingId,
   type ArchStyleId,
@@ -163,6 +164,7 @@ const STORAGE_KEYS = {
   archLighting: 'zenpop:archLighting',
   trailEngineMode: 'zenpop:trailEngineMode',
   trailV3Scheme: 'zenpop:trailV3Scheme',
+  motionSkinV4: 'zenpop:motionSkinV4',
 };
 
 function loadTabProfile(): UserProfile | null {
@@ -293,8 +295,9 @@ export function App() {
   const [showLandmarks, setShowLandmarks] = useState(true);
   const [rainbowTrailsEnabled, setRainbowTrailsEnabled] = useState(true);
   const [trailSkin, setTrailSkin] = useState<TrailSkinId>('iridescent-impression');
-  const [trailEngineMode, setTrailEngineMode] = useState<'v3' | 'v2'>('v3');
+  const [trailEngineMode, setTrailEngineMode] = useState<'v4' | 'v3' | 'v2'>('v4');
   const [trailV3Scheme, setTrailV3Scheme] = useState<TrailV3SchemeId>('living-motion');
+  const [motionSkinV4, setMotionSkinV4] = useState<MotionSkinV4Id>('auto');
   const [archStyle, setArchStyle] = useState<ArchStyleId>('architectural-impressionism');
   const [archLighting, setArchLighting] = useState<ArchLightingId>('auto');
   const [showTrailLab, setShowTrailLab] = useState<boolean>(
@@ -499,6 +502,7 @@ export function App() {
         storedArchLighting,
         storedTrailEngineMode,
         storedTrailV3Scheme,
+        storedMotionSkinV4,
       ] = await Promise.all([
         loadJson<string | null>(STORAGE_KEYS.cityId, null),
         loadJson<MapStyleId | null>(STORAGE_KEYS.mapStyle, null),
@@ -532,8 +536,9 @@ export function App() {
         loadJson<TrailSkinId | null>(STORAGE_KEYS.trailSkin, null),
         loadJson<ArchStyleId | null>(STORAGE_KEYS.archStyle, null),
         loadJson<ArchLightingId | null>(STORAGE_KEYS.archLighting, null),
-        loadJson<'v3' | 'v2' | null>(STORAGE_KEYS.trailEngineMode, null),
+        loadJson<'v4' | 'v3' | 'v2' | null>(STORAGE_KEYS.trailEngineMode, null),
         loadJson<TrailV3SchemeId | null>(STORAGE_KEYS.trailV3Scheme, null),
+        loadJson<MotionSkinV4Id | null>(STORAGE_KEYS.motionSkinV4, null),
       ]);
       if (!alive) return;
       if (storedCountdowns && Array.isArray(storedCountdowns)) setCountdowns(storedCountdowns);
@@ -547,10 +552,15 @@ export function App() {
       }
       if (storedArchStyle) setArchStyle(storedArchStyle);
       if (storedArchLighting) setArchLighting(storedArchLighting);
-      if (storedTrailEngineMode === 'v2' || storedTrailEngineMode === 'v3') {
+      if (
+        storedTrailEngineMode === 'v4' ||
+        storedTrailEngineMode === 'v3' ||
+        storedTrailEngineMode === 'v2'
+      ) {
         setTrailEngineMode(storedTrailEngineMode);
       }
       if (storedTrailV3Scheme) setTrailV3Scheme(storedTrailV3Scheme);
+      if (storedMotionSkinV4) setMotionSkinV4(storedMotionSkinV4);
       if (storedVisitedLandmarks && Array.isArray(storedVisitedLandmarks)) {
         setVisitedLandmarkIds(storedVisitedLandmarks);
       }
@@ -823,6 +833,10 @@ export function App() {
   useEffect(() => {
     saveJson(STORAGE_KEYS.trailV3Scheme, trailV3Scheme);
   }, [trailV3Scheme]);
+
+  useEffect(() => {
+    saveJson(STORAGE_KEYS.motionSkinV4, motionSkinV4);
+  }, [motionSkinV4]);
 
   useEffect(() => {
     saveJson(STORAGE_KEYS.visitedLandmarks, visitedLandmarkIds);
@@ -2437,6 +2451,7 @@ export function App() {
         trailSkin={trailSkin}
         trailEngineMode={trailEngineMode}
         trailV3Scheme={trailV3Scheme}
+        motionSkinV4={motionSkinV4}
         showLandmarks={showLandmarks}
         archStyle={archStyle}
         archLighting={archLighting}
@@ -2720,9 +2735,16 @@ export function App() {
         trailSkin={trailSkin}
         trailEngineMode={trailEngineMode}
         trailV3Scheme={trailV3Scheme}
+        motionSkinV4={motionSkinV4}
         onToggleTrailEngineMode={(mode) => {
           setTrailEngineMode(mode);
-          showToast(mode === 'v3' ? '已切换至 Living Motion V3.0 拖尾' : '已切回 V2.0 薄膜拖尾（对照）');
+          showToast(
+            mode === 'v4'
+              ? '已切换至 V4 离散个性化残影 ✨'
+              : mode === 'v3'
+                ? '已切回 V3.0 连续丝带（旧版对照）'
+                : '已切回 V2.0 薄膜拖尾（旧版对照）',
+          );
         }}
         onSelectTrailV3Scheme={(scheme) => {
           setTrailV3Scheme(scheme);
@@ -2730,6 +2752,13 @@ export function App() {
           setRainbowTrailsEnabled(true);
           const meta = getTrailV3Asset(scheme);
           showToast(`已切换 V3 拖尾：${meta.code}. ${meta.name}`);
+        }}
+        onSelectMotionSkinV4={(skin) => {
+          setMotionSkinV4(skin);
+          setTrailEngineMode('v4');
+          setRainbowTrailsEnabled(true);
+          const meta = getMotionSkinV4Meta(skin);
+          showToast(`已切换 V4 残影：${meta.previewGlyph} ${meta.name}`);
         }}
         onOpenGallery={() => setShowGallery(true)}
         onToggleAutoDayNightMap={(next) => {
@@ -2956,6 +2985,14 @@ export function App() {
       {showTrailLab && (
         <TrailDesignLab
           currentSkin={trailSkin}
+          currentMotionSkinV4={motionSkinV4}
+          onApplyMotionSkinV4={(skin) => {
+            setMotionSkinV4(skin);
+            setTrailEngineMode('v4');
+            setRainbowTrailsEnabled(true);
+            const meta = getMotionSkinV4Meta(skin);
+            showToast(`已应用 V4 离散残影：${meta.previewGlyph} ${meta.name}`);
+          }}
           onApplySkin={(skin) => {
             setTrailSkin(skin);
             setRainbowTrailsEnabled(true);

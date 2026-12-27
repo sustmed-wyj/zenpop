@@ -37,6 +37,7 @@ import { buildIosShortcutGuide } from '../utils/iosShortcut';
 import { getFeaturedLandmarks, type MapLandmark } from '../utils/landmarks';
 import { TRAIL_SKIN_META, type TrailSkinId } from '../trails/types';
 import { TRAIL_V3_ASSETS, type TrailV3SchemeId } from '../trailsV3/types';
+import { MOTION_SKIN_V4_META, type MotionSkinV4Id } from '../motionV4/types';
 import {
   ARCH_LIGHTING_META,
   ARCH_STYLE_META,
@@ -70,10 +71,12 @@ interface SettingsModalProps {
   archLighting: ArchLightingId;
   rainbowTrailsEnabled: boolean;
   trailSkin: TrailSkinId;
-  trailEngineMode: 'v3' | 'v2';
+  trailEngineMode: 'v4' | 'v3' | 'v2';
   trailV3Scheme: TrailV3SchemeId;
-  onToggleTrailEngineMode: (mode: 'v3' | 'v2') => void;
+  motionSkinV4: MotionSkinV4Id;
+  onToggleTrailEngineMode: (mode: 'v4' | 'v3' | 'v2') => void;
   onSelectTrailV3Scheme: (scheme: TrailV3SchemeId) => void;
+  onSelectMotionSkinV4: (skin: MotionSkinV4Id) => void;
   onOpenGallery: () => void;
   onClose: () => void;
   onSelectCity: (city: CityPreset) => void;
@@ -131,8 +134,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   trailSkin,
   trailEngineMode,
   trailV3Scheme,
+  motionSkinV4,
   onToggleTrailEngineMode,
   onSelectTrailV3Scheme,
+  onSelectMotionSkinV4,
   onOpenGallery,
   onClose,
   onSelectCity,
@@ -1120,40 +1125,95 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="space-y-2 pt-1">
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <div className="text-xs font-bold text-white">🎨 移动拖尾艺术皮肤</div>
+                    <div className="text-xs font-bold text-white">✨ 移动残影个性皮肤</div>
                     <div className="text-[10px] text-slate-300/90">
-                      {trailEngineMode === 'v3'
-                        ? 'Living Motion V3.0（主题色高纯度丝带，可一键切回 V2）'
-                        : 'V2.0 旧版薄膜干涉（对照模式）'}
+                      {trailEngineMode === 'v4'
+                        ? 'V4 离散残影 · 短小、散乱、灵动、无连线'
+                        : trailEngineMode === 'v3'
+                          ? 'V3.0 旧版连续丝带（对照模式）'
+                          : 'V2.0 旧版薄膜干涉（对照模式）'}
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => onToggleTrailEngineMode(trailEngineMode === 'v3' ? 'v2' : 'v3')}
-                      className="rounded-full border border-[#dfd3be]/45 bg-[#dfd3be]/18 px-2 py-0.5 text-[10px] font-bold text-[#f4f1ea]"
-                    >
-                      {trailEngineMode === 'v3' ? 'V3' : 'V2'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onToggleRainbowTrails(!rainbowTrailsEnabled)}
-                      className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
-                        rainbowTrailsEnabled
-                          ? 'bg-[#8f84d6]'
-                          : 'bg-white/20'
+                  <button
+                    type="button"
+                    onClick={() => onToggleRainbowTrails(!rainbowTrailsEnabled)}
+                    className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
+                      rainbowTrailsEnabled
+                        ? 'bg-[#8f84d6]'
+                        : 'bg-white/20'
+                    }`}
+                  >
+                    <div
+                      className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                        rainbowTrailsEnabled ? 'translate-x-5' : 'translate-x-0'
                       }`}
-                    >
-                      <div
-                        className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                          rainbowTrailsEnabled ? 'translate-x-5' : 'translate-x-0'
-                        }`}
-                      />
-                    </button>
-                  </div>
+                    />
+                  </button>
                 </div>
 
-                {trailEngineMode === 'v3' ? (
+                <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/10 bg-white/5 p-1">
+                  {(
+                    [
+                      { id: 'v4', label: 'V4 离散残影' },
+                      { id: 'v3', label: 'V3 丝带 (旧)' },
+                      { id: 'v2', label: 'V2 薄膜 (旧)' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onToggleTrailEngineMode(opt.id)}
+                      className={`rounded-lg py-1 text-[10px] font-bold transition ${
+                        trailEngineMode === opt.id
+                          ? 'bg-[#dfd3be]/25 text-[#f7f4ee] shadow-sm'
+                          : 'text-slate-300 hover:bg-white/8'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                {trailEngineMode === 'v4' ? (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {MOTION_SKIN_V4_META.map((m) => {
+                      const active = motionSkinV4 === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => onSelectMotionSkinV4(m.id)}
+                          className={`rounded-xl border p-2 text-left transition ${
+                            active
+                              ? 'border-[#dfd3be] bg-white/15 text-[#f7f4ee]'
+                              : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                          } ${m.id === 'auto' ? 'col-span-2' : ''}`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 truncate text-[11px] font-bold">
+                              <span>{m.previewGlyph}</span>
+                              <span className="truncate">
+                                {m.code === 'AUTO' ? m.name : `${m.code}. ${m.name}`}
+                              </span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-0.5">
+                              {m.swatches.map((hex) => (
+                                <span
+                                  key={hex}
+                                  className="h-2 w-2 rounded-full border border-white/30"
+                                  style={{ backgroundColor: hex }}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                          <div className="mt-0.5 truncate text-[9px] text-slate-400">
+                            {m.referenceNote}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : trailEngineMode === 'v3' ? (
                   <div className="grid grid-cols-2 gap-1.5">
                     {TRAIL_V3_ASSETS.map((m) => {
                       const active = trailV3Scheme === m.id;
@@ -1216,7 +1276,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     }}
                     className="rounded-xl border border-white/15 bg-white/8 py-2 text-[10px] font-bold text-[#f4f1ea] hover:bg-white/15"
                   >
-                    拖尾实验室（12 场景）→
+                    离散运动实验场 →
                   </button>
                   <button
                     type="button"
