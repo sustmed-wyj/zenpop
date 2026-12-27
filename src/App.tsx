@@ -3064,6 +3064,12 @@ export function App() {
 
       <WardrobeModal
         open={showWardrobeModal}
+        user={{
+          emoji: user.emoji,
+          avatarUrl: user.avatarUrl,
+          colorFrom: user.colorFrom,
+          colorTo: user.colorTo,
+        }}
         shakeEnabled={shakeEnabled}
         weatherFxEnabled={weatherFxEnabled}
         geofenceAlertsEnabled={geofenceAlertsEnabled}

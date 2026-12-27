@@ -10,6 +10,7 @@ import {
   Star,
 } from 'lucide-react';
 import type { Friend } from '../types';
+import { getBatteryBadgeColor } from '../utils/contrast';
 
 interface BottomDockProps {
   friends: Friend[];
@@ -144,14 +145,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
         ) : (
           friends.map((f) => {
             const isSelected = f.id === selectedFriendId;
-            const batteryColor =
-              f.battery === null
-                ? '#64748b'
-                : f.battery <= 20
-                  ? '#e11d48'
-                  : f.isCharging
-                    ? '#16a34a'
-                    : '#0284c7';
+            const batteryColor = getBatteryBadgeColor(f.battery, f.isCharging);
 
             return (
               <button

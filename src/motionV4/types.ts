@@ -43,13 +43,13 @@ export interface MotionV4Params {
 export const DEFAULT_MOTION_V4_PARAMS: MotionV4Params = {
   avatarDiameterPx: 48,
   sizeMinD: 0.125,
-  sizeMaxD: 0.25,
-  maxAlivePerChar: 7,
-  spanD: 2.38,
-  lifeMinMs: 820,
-  lifeMaxMs: 1200,
-  spreadMinD: 0.34,
-  spreadMaxD: 0.80,
+  sizeMaxD: 0.24,
+  maxAlivePerChar: 5,
+  spanD: 1.85,
+  lifeMinMs: 680,
+  lifeMaxMs: 980,
+  spreadMinD: 0.30,
+  spreadMaxD: 0.68,
   minSpacingD: 0.36,
 };
 
@@ -94,6 +94,10 @@ export interface MotionV4Subject {
   coord: { lat: number; lng: number };
   headingDeg: number;
   speedKmh: number;
+  /** Timestamp of the actual geographic fix; stale fixes never emit new particles */
+  capturedAtMs?: number | null;
+  /** Max allowed age (ms) for a coordinate fix to be considered moving (default 45s) */
+  maxFreshnessAgeMs?: number;
   isPausedOrStopped?: boolean;
 }
 

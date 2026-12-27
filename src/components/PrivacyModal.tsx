@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { EyeOff, Ghost, ShieldCheck, Snowflake, X } from 'lucide-react';
 import type { LatLng, PrivacySettings, ShareStatus } from '../types';
 import { SHARE_STATUS_META } from '../utils/privacy';
@@ -30,6 +30,15 @@ export const PrivacyModal: React.FC<PrivacyModalProps> = ({
   onChange,
   onStopSharing,
 }) => {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const activeStatus: ShareStatus = settings.shareStatus;
@@ -61,8 +70,17 @@ export const PrivacyModal: React.FC<PrivacyModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-3 backdrop-blur-sm sm:items-center">
-      <div className="zen-pop-in glass-card max-h-[88vh] w-full max-w-md overflow-y-auto rounded-3xl p-5 text-white no-scrollbar">
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-3 backdrop-blur-sm sm:items-center"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="位置共享与隐私模式"
+        onClick={(e) => e.stopPropagation()}
+        className="zen-pop-in glass-card max-h-[88vh] w-full max-w-md overflow-y-auto rounded-3xl p-5 text-white no-scrollbar"
+      >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-indigo-500/25 text-indigo-300">

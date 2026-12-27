@@ -24,7 +24,15 @@ import {
   resolveVisibleLocation,
   sanitizePhotoLocation,
 } from '../privacy';
-import { computeRoomStorageScope, roomStorageKey } from '../roomStorage';
+import {
+  computeRoomStorageScope,
+  roomStorageKey,
+} from '../roomStorage';
+import {
+  BATTERY_BADGE_COLORS,
+  contrastRatio,
+  getBatteryBadgeColor,
+} from '../contrast';
 import { buildInviteUrl, decodeInviteCode, encodeInviteCode } from '../invite';
 import { buildIosShortcutGuide } from '../iosShortcut';
 import { matchSavedPlace, updateStayTracker } from '../places';
@@ -1564,5 +1572,154 @@ describe('Stage 1 trust core: photo/weather privacy, room isolation, tombstones 
     expect(getSyncStatus(cfg, 'connecting').message).toContain('正在连接');
     expect(getSyncStatus(cfg, 'offline').message).toContain('离线');
     expect(getSyncStatus(cfg, 'connected').message).toContain('已连接');
+  });
+});
+
+describe('Stage 2 visual truth: V4 anti-fake-motion, camera-pan immunity & WCAG AA contrast', () => {
+  const project = (lng: number, lat: number) => ({
+    x: (lng - 114.05) * 40000,
+    y: -(lat - 22.54) * 40000,
+  });
+
+  it('emits 0 particles when coordinate is stationary even if cached speedKmh > 0', () => {
+    const emitter = new DiscreteMotionEmitter();
+    const fixedCoord = { lat: 22.54, lng: 114.05 };
+    for (let i = 0; i < 20; i++) {
+      const list = emitter.update(
+        [
+          {
+            id: 'stale-speed',
+            name: '糖糖',
+            emoji: '🐱',
+            skin: 'auto',
+            primaryHex: '#f472b6',
+            secondaryHex: '#a855f7',
+            coord: fixedCoord,
+            headingDeg: 90,
+            speedKmh: 6,
+            capturedAtMs: 1000 + i * 250,
+          },
+        ],
+        1000 + i * 250,
+        project,
+      );
+      expect(list).toHaveLength(0);
+    }
+  });
+
+  it('stops spawning and fades to 0 when real displacement stops even while speedKmh stays cached', () => {
+    const emitter = new DiscreteMotionEmitter();
+    let nowMs = 1000;
+    for (let i = 0; i < 10; i++) {
+      nowMs += 200;
+      emitter.update(
+        [
+          {
+            id: 'cached-stop',
+            name: '阿泽',
+            emoji: '🦊',
+            skin: 'auto',
+            primaryHex: '#fb923c',
+            secondaryHex: '#f59e0b',
+            coord: { lat: 22.54, lng: 114.05 + i * 0.0004 },
+            headingDeg: 90,
+            speedKmh: 6,
+            capturedAtMs: nowMs,
+          },
+        ],
+        nowMs,
+        project,
+      );
+    }
+    expect(emitter.getParticles('cached-stop').length).toBeGreaterThan(0);
+
+    const endCoord = { lat: 22.54, lng: 114.05 + 9 * 0.0004 };
+    for (let i = 1; i <= 15; i++) {
+      nowMs += 250; // 3.75s total with ZERO geo displacement while speed stays 6
+      emitter.update(
+        [
+          {
+            id: 'cached-stop',
+            name: '阿泽',
+            emoji: '🦊',
+            skin: 'auto',
+            primaryHex: '#fb923c',
+            secondaryHex: '#f59e0b',
+            coord: endCoord,
+            headingDeg: 90,
+            speedKmh: 6,
+            capturedAtMs: nowMs,
+          },
+        ],
+        nowMs,
+        project,
+      );
+    }
+    expect(emitter.getParticles('cached-stop')).toHaveLength(0);
+  });
+
+  it('never spawns particles from map camera panning alone', () => {
+    const emitter = new DiscreteMotionEmitter();
+    const fixedCoord = { lat: 22.54, lng: 114.05 };
+    for (let i = 0; i < 12; i++) {
+      const panX = i * 45;
+      const panY = i * -18;
+      const list = emitter.update(
+        [
+          {
+            id: 'pan-only',
+            name: '林林',
+            emoji: '🐰',
+            skin: 'petal',
+            primaryHex: '#fb7185',
+            secondaryHex: '#fda4af',
+            coord: fixedCoord,
+            headingDeg: 90,
+            speedKmh: 10,
+            capturedAtMs: 1000 + i * 250,
+          },
+        ],
+        1000 + i * 250,
+        (lng, lat) => {
+          const p = project(lng, lat);
+          return { x: p.x + panX, y: p.y + panY };
+        },
+      );
+      expect(list).toHaveLength(0);
+    }
+  });
+
+  it('refuses to spawn particles when capturedAtMs is stale (> 45s old)', () => {
+    const emitter = new DiscreteMotionEmitter();
+    const list = emitter.update(
+      [
+        {
+          id: 'stale-fix',
+          name: '大宇',
+          emoji: '🐻',
+          skin: 'impression',
+          primaryHex: '#3b82f6',
+          secondaryHex: '#f59e0b',
+          coord: { lat: 22.54, lng: 114.051 },
+          headingDeg: 90,
+          speedKmh: 12,
+          capturedAtMs: 1000,
+        },
+      ],
+      65_000,
+      project,
+    );
+    expect(list).toHaveLength(0);
+  });
+
+  it('meets WCAG 2.2 AA (>= 4.5:1) contrast for every battery badge color against white text', () => {
+    expect(getBatteryBadgeColor(15, false)).toBe(BATTERY_BADGE_COLORS.low);
+    expect(getBatteryBadgeColor(80, true)).toBe(BATTERY_BADGE_COLORS.charging);
+    expect(getBatteryBadgeColor(70, false)).toBe(BATTERY_BADGE_COLORS.normal);
+    expect(getBatteryBadgeColor(null, false)).toBe(BATTERY_BADGE_COLORS.unknown);
+
+    for (const hex of Object.values(BATTERY_BADGE_COLORS)) {
+      expect(contrastRatio(hex, '#ffffff')).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });

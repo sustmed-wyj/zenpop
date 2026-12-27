@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { AlertTriangle, ShieldCheck, X } from 'lucide-react';
 import type { InvitePayload } from '../utils/invite';
 
@@ -24,6 +24,15 @@ export const InvitePreviewModal: React.FC<InvitePreviewModalProps> = ({
   onAccept,
   onDecline,
 }) => {
+  useEffect(() => {
+    if (!invite) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onDecline();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [invite, onDecline]);
+
   if (!invite) return null;
 
   const isSupabase = invite.transport === 'supabase';
@@ -36,7 +45,12 @@ export const InvitePreviewModal: React.FC<InvitePreviewModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-[85] flex items-end justify-center bg-slate-950/75 p-3 backdrop-blur-md sm:items-center">
-      <div className="zen-pop-in glass-card w-full max-w-sm rounded-3xl p-5 text-white">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="确认加入房间"
+        className="zen-pop-in glass-card w-full max-w-sm rounded-3xl p-5 text-white"
+      >
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-pink-500/20 text-pink-300">

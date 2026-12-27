@@ -17,11 +17,16 @@ interface SubjectTrackState {
   sideSign: 1 | -1;
   spawnSeq: number;
   lastHeadingRad: number;
+  /** Timestamp of the most recent real geographic displacement (>= 0.4 m) */
+  lastGeoMoveMs: number;
+  /** Accumulated real geographic displacement (meters) since last spawn */
+  accumGeoMeters: number;
   /** Filtered unit velocity direction in screen space */
   moveDirX: number;
   moveDirY: number;
 }
 
+/** Cohesive 2-color signature palettes per skin (prevents scattered confetti noise) */
 const SKIN_PALETTES: Record<
   ResolvedMotionSkinV4Id,
   Array<{ main: string; accent: string }>
@@ -29,54 +34,34 @@ const SKIN_PALETTES: Record<
   stardust: [
     { main: '#f5c84c', accent: '#fff7d6' },
     { main: '#818cf8', accent: '#e0e7ff' },
-    { main: '#f472b6', accent: '#fce7f3' },
-    { main: '#38bdf8', accent: '#e0f2fe' },
   ],
   impression: [
-    { main: '#3b82f6', accent: '#93c5fd' },
-    { main: '#fb7185', accent: '#fecdd3' },
-    { main: '#f59e0b', accent: '#fde68a' },
-    { main: '#10b981', accent: '#a7f3d0' },
-    { main: '#8b5cf6', accent: '#ddd6fe' },
+    { main: '#3b82f6', accent: '#bfdbfe' },
+    { main: '#f59e0b', accent: '#fef3c7' },
   ],
   petal: [
     { main: '#fb7185', accent: '#ffe4e6' },
     { main: '#fda4af', accent: '#fff1f2' },
-    { main: '#fb923c', accent: '#ffedd5' },
-    { main: '#22c55e', accent: '#dcfce7' },
-    { main: '#fde047', accent: '#fef9c3' },
   ],
   pop: [
     { main: '#ff476f', accent: '#ffffff' },
     { main: '#facc15', accent: '#18181b' },
-    { main: '#06b6d4', accent: '#ffffff' },
-    { main: '#8b5cf6', accent: '#ffffff' },
-    { main: '#84cc16', accent: '#18181b' },
   ],
   pixel: [
     { main: '#38bdf8', accent: '#e0f2fe' },
-    { main: '#34d399', accent: '#d1fae5' },
-    { main: '#f472b6', accent: '#fce7f3' },
-    { main: '#fbbf24', accent: '#fef3c7' },
     { main: '#a78bfa', accent: '#ede9fe' },
   ],
   pawprints: [
     { main: '#fb7185', accent: '#ffe4e6' },
     { main: '#c084fc', accent: '#f3e8ff' },
-    { main: '#f5c84c', accent: '#fff7d6' },
-    { main: '#f472b6', accent: '#fce7f3' },
   ],
   'fox-ember': [
-    { main: '#fb923c', accent: '#ffedd5' },
-    { main: '#f43f5e', accent: '#ffe4e6' },
+    { main: '#ea580c', accent: '#ffedd5' },
     { main: '#f59e0b', accent: '#fef3c7' },
-    { main: '#ea580c', accent: '#fed7aa' },
   ],
   'bamboo-ink': [
-    { main: '#10b981', accent: '#d1fae5' },
-    { main: '#34d399', accent: '#ecfdf5' },
-    { main: '#334155', accent: '#94a3b8' },
-    { main: '#059669', accent: '#a7f3d0' },
+    { main: '#059669', accent: '#d1fae5' },
+    { main: '#334155', accent: '#cbd5e1' },
   ],
 };
 
@@ -178,11 +163,9 @@ export class DiscreteMotionEmitter {
 
       let effectiveProgress = ageMs / p.lifeMs;
       const owner = subjectMap.get(p.subjectId);
+      let distFromAvatar = 0;
       if (owner) {
-        const distFromAvatar = Math.hypot(sx - owner.screen.x, sy - owner.screen.y);
-        if (distFromAvatar > maxObservedSpanPx) {
-          maxObservedSpanPx = distFromAvatar;
-        }
+        distFromAvatar = Math.hypot(sx - owner.screen.x, sy - owner.screen.y);
         // Strict anti-line high-speed clamp: fade rapidly once beyond spanD * D
         const fadeStart = maxSpanPx * 0.84;
         if (distFromAvatar > fadeStart) {
@@ -192,6 +175,9 @@ export class DiscreteMotionEmitter {
       }
 
       if (effectiveProgress >= 1) continue;
+      if (distFromAvatar > maxObservedSpanPx) {
+        maxObservedSpanPx = distFromAvatar;
+      }
 
       p.effectiveProgress = effectiveProgress;
       p.screenX = sx;
@@ -220,6 +206,8 @@ export class DiscreteMotionEmitter {
           sideSign: hashSeed(subject.id, 0) % 2 === 0 ? 1 : -1,
           spawnSeq: 1,
           lastHeadingRad: headingRad,
+          lastGeoMoveMs: Number.NEGATIVE_INFINITY,
+          accumGeoMeters: 0,
           moveDirX: fallbackUx,
           moveDirY: fallbackUy,
         };
@@ -233,33 +221,49 @@ export class DiscreteMotionEmitter {
         track.lastSpawnCoord = { lat: subject.coord.lat, lng: subject.coord.lng };
         track.lastScreen = { x: screen.x, y: screen.y };
         track.lastSpawnMs = nowMs;
+        track.lastGeoMoveMs = Number.NEGATIVE_INFINITY;
+        track.accumGeoMeters = 0;
         continue;
       }
 
-      // Smoothly update screen-space movement direction
-      const frameDx = screen.x - track.lastScreen.x;
-      const frameDy = screen.y - track.lastScreen.y;
-      const frameDist = Math.hypot(frameDx, frameDy);
-      if (frameDist >= 1.2) {
-        const ndx = frameDx / frameDist;
-        const ndy = frameDy / frameDist;
-        track.moveDirX = track.moveDirX * 0.65 + ndx * 0.35;
-        track.moveDirY = track.moveDirY * 0.65 + ndy * 0.35;
-        const norm = Math.hypot(track.moveDirX, track.moveDirY) || 1;
-        track.moveDirX /= norm;
-        track.moveDirY /= norm;
-        track.lastHeadingRad = Math.atan2(track.moveDirY, track.moveDirX);
-      } else if (Math.abs(headingRad - track.lastHeadingRad) > 0.08) {
-        track.moveDirX = fallbackUx;
-        track.moveDirY = fallbackUy;
-        track.lastHeadingRad = headingRad;
+      // Compute direction strictly from SAME-FRAME projected geographic delta so camera pan never fakes motion
+      if (geoJumpMeters >= 0.4) {
+        const prevScreenNow = project(track.lastCoord.lng, track.lastCoord.lat);
+        const geoDx = screen.x - prevScreenNow.x;
+        const geoDy = screen.y - prevScreenNow.y;
+        const geoScreenDist = Math.hypot(geoDx, geoDy);
+        if (geoScreenDist >= 0.6) {
+          const ndx = geoDx / geoScreenDist;
+          const ndy = geoDy / geoScreenDist;
+          track.moveDirX = track.moveDirX * 0.65 + ndx * 0.35;
+          track.moveDirY = track.moveDirY * 0.65 + ndy * 0.35;
+          const norm = Math.hypot(track.moveDirX, track.moveDirY) || 1;
+          track.moveDirX /= norm;
+          track.moveDirY /= norm;
+          track.lastHeadingRad = Math.atan2(track.moveDirY, track.moveDirX);
+        } else if (Math.abs(headingRad - track.lastHeadingRad) > 0.08) {
+          track.moveDirX = fallbackUx;
+          track.moveDirY = fallbackUy;
+          track.lastHeadingRad = headingRad;
+        }
+        track.lastGeoMoveMs = nowMs;
+        track.accumGeoMeters += geoJumpMeters;
       }
 
       track.lastCoord = { lat: subject.coord.lat, lng: subject.coord.lng };
       track.lastScreen = { x: screen.x, y: screen.y };
 
-      // Stop spawning when stationary or paused; existing particles finish fading naturally
-      if (subject.isPausedOrStopped || subject.speedKmh < 1.5) {
+      // Strict anti-fake-motion gate: stop spawning on paused, stale fix, cached speed without recent geo displacement
+      const freshnessLimit = subject.maxFreshnessAgeMs ?? 45_000;
+      const isStaleFix =
+        subject.capturedAtMs != null && nowMs - subject.capturedAtMs > freshnessLimit;
+      const hasRecentGeoMotion = nowMs - track.lastGeoMoveMs <= 1600;
+      if (
+        subject.isPausedOrStopped ||
+        subject.speedKmh < 1.5 ||
+        isStaleFix ||
+        !hasRecentGeoMotion
+      ) {
         continue;
       }
 
@@ -276,11 +280,9 @@ export class DiscreteMotionEmitter {
       const lastSpawnScreen = project(track.lastSpawnCoord.lng, track.lastSpawnCoord.lat);
       const distSinceSpawnPx = Math.hypot(screen.x - lastSpawnScreen.x, screen.y - lastSpawnScreen.y);
 
-      // Move-aware rhythmic gate: even when real map zoom makes screen-px/s slow (e.g. 5–10 px/s
-      // on mobile 390px at zoom 14.5), moving characters still maintain 4–6 playful scattered charms!
+      // Spawn strictly when real projected step OR accumulated real geo movement crosses threshold
       const minStepPx = subject.speedKmh < 8 ? 0.05 * D : 0.10 * D;
-      const rhythmicFallback = elapsedMs >= 210 && subject.speedKmh >= 1.5;
-      if (distSinceSpawnPx < minStepPx && !rhythmicFallback) {
+      if (distSinceSpawnPx < minStepPx && track.accumGeoMeters < 2.0) {
         continue;
       }
 
@@ -307,8 +309,8 @@ export class DiscreteMotionEmitter {
 
       for (let attempt = 0; attempt < 10; attempt++) {
         const trySide = attempt % 2 === 0 ? nextSide : (nextSide === 1 ? -1 : 1);
-        // Spawn strictly outside the 0.5D avatar radius so charms are never swallowed by avatar/name pills!
-        const backDistPx = lerp(0.76 * D, 1.54 * D, rand());
+        // Spawn compactly right behind avatar (0.54D–0.98D) so 2–4 crisp charms stay inside spanD
+        const backDistPx = lerp(0.54 * D, Math.min(0.98 * D, maxSpanPx * 0.62), rand());
         const latDistPx = trySide * lerp(params.spreadMinD * D, params.spreadMaxD * D, rand());
 
         const ox = -ux * backDistPx + nx * latDistPx;
@@ -401,6 +403,7 @@ export class DiscreteMotionEmitter {
       this.particles.push(particle);
       track.lastSpawnCoord = { lat: subject.coord.lat, lng: subject.coord.lng };
       track.lastSpawnMs = nowMs;
+      track.accumGeoMeters = 0;
 
       // Speed-adaptive rhythmic interval with organic jitter (4–6 discrete charms stay alive cleanly)
       const speedNorm = Math.min(1, Math.max(0, (subject.speedKmh - 3) / 42));

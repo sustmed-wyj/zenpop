@@ -1,6 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ChevronDown, Shirt, X } from 'lucide-react';
 import type { MapLandmark } from '../utils/landmarks';
+import type { UserState } from '../types';
+import { usePrefersReducedMotion } from '../utils/reducedMotion';
+import { WardrobeMotionPreview } from './WardrobeMotionPreview';
 import { TRAIL_SKIN_META, type TrailSkinId } from '../trails/types';
 import { TRAIL_V3_ASSETS, type TrailV3SchemeId } from '../trailsV3/types';
 import { MOTION_SKIN_V4_META, type MotionSkinV4Id } from '../motionV4/types';
@@ -15,6 +18,7 @@ import { CITY_SKYLINE_PRESETS } from '../landmarks3d/registry';
 
 interface WardrobeModalProps {
   open: boolean;
+  user?: Pick<UserState, 'emoji' | 'avatarUrl' | 'colorFrom' | 'colorTo'>;
   shakeEnabled: boolean;
   weatherFxEnabled: boolean;
   geofenceAlertsEnabled: boolean;
@@ -49,6 +53,7 @@ interface WardrobeModalProps {
 
 export const WardrobeModal: React.FC<WardrobeModalProps> = ({
   open,
+  user,
   shakeEnabled,
   weatherFxEnabled,
   geofenceAlertsEnabled,
@@ -81,6 +86,16 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
   onFlyToLandmark,
 }) => {
   const [showLabs, setShowLabs] = useState(false);
+  const reducedMotion = usePrefersReducedMotion();
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -90,6 +105,9 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="装扮与氛围特效"
         className="glass-card zen-pop-in flex max-h-[86vh] w-full max-w-md flex-col overflow-hidden rounded-3xl p-4 text-white"
         onClick={(e) => e.stopPropagation()}
       >
@@ -125,6 +143,9 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
               </div>
               <button
                 type="button"
+                role="switch"
+                aria-checked={rainbowTrailsEnabled}
+                aria-label="开关移动残影个性皮肤"
                 onClick={() => onToggleRainbowTrails(!rainbowTrailsEnabled)}
                 className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
                   rainbowTrailsEnabled ? 'bg-[#8f84d6]' : 'bg-white/20'
@@ -137,6 +158,15 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                 />
               </button>
             </div>
+
+            <WardrobeMotionPreview
+              skin={motionSkinV4}
+              avatarEmoji={user?.emoji ?? '😎'}
+              avatarUrl={user?.avatarUrl ?? null}
+              colorFrom={user?.colorFrom ?? '#6366f1'}
+              colorTo={user?.colorTo ?? '#ec4899'}
+              reducedMotion={reducedMotion}
+            />
 
             <div className="grid grid-cols-2 gap-1.5">
               {MOTION_SKIN_V4_META.map((m) => {
@@ -189,6 +219,9 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
               </div>
               <button
                 type="button"
+                role="switch"
+                aria-checked={showLandmarks}
+                aria-label="开关 3D 建筑印象地标"
                 onClick={() => onToggleShowLandmarks(!showLandmarks)}
                 className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
                   showLandmarks ? 'bg-[#a59985]' : 'bg-white/20'
@@ -293,6 +326,9 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
               </div>
               <button
                 type="button"
+                role="switch"
+                aria-checked={shakeEnabled}
+                aria-label="开关摇一摇感应"
                 onClick={() => onToggleShake(!shakeEnabled)}
                 className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
                   shakeEnabled ? 'bg-pink-500' : 'bg-white/20'
@@ -323,6 +359,9 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
               </div>
               <button
                 type="button"
+                role="switch"
+                aria-checked={weatherFxEnabled}
+                aria-label="开关天气动态氛围特效"
                 onClick={() => onToggleWeatherFx(!weatherFxEnabled)}
                 className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
                   weatherFxEnabled ? 'bg-sky-500' : 'bg-white/20'
@@ -345,6 +384,9 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
               </div>
               <button
                 type="button"
+                role="switch"
+                aria-checked={geofenceAlertsEnabled}
+                aria-label="开关安全到达与靠近提醒"
                 onClick={() => onToggleGeofenceAlerts(!geofenceAlertsEnabled)}
                 className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
                   geofenceAlertsEnabled ? 'bg-emerald-500' : 'bg-white/20'
@@ -367,6 +409,9 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
               </div>
               <button
                 type="button"
+                role="switch"
+                aria-checked={autoDayNightMap}
+                aria-label="开关昼夜自动切换地图"
                 onClick={() => onToggleAutoDayNightMap(!autoDayNightMap)}
                 className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
                   autoDayNightMap ? 'bg-indigo-500' : 'bg-white/20'

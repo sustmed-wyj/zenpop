@@ -49,6 +49,10 @@
   --aa-speed-bg: rgba(255, 253, 249, 0.95);
   --aa-speed-text: #141923;
   --aa-speed-border: rgba(15, 23, 42, 0.22);
+  --aa-modal-bg: rgba(249, 248, 244, 0.94);
+  --aa-modal-border: rgba(15, 23, 42, 0.14);
+  --aa-modal-shadow: 0 22px 54px rgba(15, 23, 42, 0.22);
+  --aa-modal-card-bg: rgba(15, 23, 42, 0.04);
 }
 
 .zen-theme-dark {
@@ -64,6 +68,10 @@
   --aa-speed-bg: rgba(34, 42, 60, 0.95);
   --aa-speed-text: #f7f4ee;
   --aa-speed-border: rgba(255, 255, 255, 0.36);
+  --aa-modal-bg: rgba(15, 19, 28, 0.90);
+  --aa-modal-border: rgba(255, 255, 255, 0.15);
+  --aa-modal-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+  --aa-modal-card-bg: rgba(255, 255, 255, 0.05);
 }
 
 /* Fog canvas sits above map tiles (z=1) and below trails (z=3) & HTML markers (z=5) */
@@ -766,4 +774,39 @@
   white-space: nowrap;
   backdrop-filter: blur(6px);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+
+/* Clear accessible keyboard focus indicator without affecting touch taps */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid #818cf8;
+  outline-offset: 2px;
+}
+
+/* Honor OS/browser prefers-reduced-motion */
+@media (prefers-reduced-motion: reduce) {
+  .zen-pulse-ring,
+  .zen-float,
+  .zen-avatar-moving,
+  .zen-mood-sleep,
+  .zen-flame-aura,
+  .zen-eye-blink,
+  .zen-vinyl-spin,
+  .zen-pop-in,
+  .zen-shake,
+  .zen-combo-pop,
+  .zen-bump-burst,
+  .zen-ping-wave,
+  .zen-heart-ripple {
+    animation: none !important;
+  }
+
+  .zen-marker-inner,
+  .zen-avatar-bubble,
+  .aa-hud-pill,
+  .glass-pill {
+    transition-duration: 0.01ms !important;
+  }
 }

@@ -21,6 +21,7 @@ import {
 import { openAmapNavigation } from '../utils/amapLinks';
 import { SHARE_STATUS_META } from '../utils/privacy';
 import { getMoodMeta } from '../utils/moods';
+import { getBatteryBadgeColor } from '../utils/contrast';
 
 interface FriendSheetProps {
   friend: Friend;
@@ -99,10 +100,11 @@ export const FriendSheet: React.FC<FriendSheetProps> = ({
     friend.battery === null
       ? '#94a3b8'
       : friend.battery <= 20
-        ? '#f43f5e'
+        ? '#fb7185'
         : friend.isCharging
-          ? '#22c55e'
+          ? '#4ade80'
           : '#38bdf8';
+  const batteryBadgeBg = getBatteryBadgeColor(friend.battery, friend.isCharging);
 
   const bubbleActive =
     Boolean(friend.statusBubble) &&
@@ -277,7 +279,7 @@ export const FriendSheet: React.FC<FriendSheetProps> = ({
                 <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
                   <div
                     className="h-full rounded-full transition-all"
-                    style={{ width: `${friend.battery}%`, backgroundColor: batteryColor }}
+                    style={{ width: `${friend.battery}%`, backgroundColor: batteryBadgeBg }}
                   />
                 </div>
               </>
