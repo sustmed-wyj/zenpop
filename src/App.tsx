@@ -21,12 +21,19 @@ import { MidpointCard } from './components/MidpointCard';
 import { WishlistModal } from './components/WishlistModal';
 import { HeartbeatOverlay, IncomingHeartbeatPulse } from './components/HeartbeatOverlay';
 import { LandmarkModal } from './components/LandmarkModal';
-import { TrailDesignLab } from './lab/TrailDesignLab';
 import { getTrailSkinMeta, type TrailSkinId } from './trails/types';
-import { LandmarkDesignLab } from './lab/LandmarkDesignLab';
-import { VisualComparisonGallery } from './lab/VisualComparisonGallery';
 import { getTrailV3Asset, type TrailV3SchemeId } from './trailsV3/types';
 import { getMotionSkinV4Meta, type MotionSkinV4Id } from './motionV4/types';
+
+const TrailDesignLab = React.lazy(() =>
+  import('./lab/TrailDesignLab').then((m) => ({ default: m.TrailDesignLab })),
+);
+const LandmarkDesignLab = React.lazy(() =>
+  import('./lab/LandmarkDesignLab').then((m) => ({ default: m.LandmarkDesignLab })),
+);
+const VisualComparisonGallery = React.lazy(() =>
+  import('./lab/VisualComparisonGallery').then((m) => ({ default: m.VisualComparisonGallery })),
+);
 import {
   type ArchLightingId,
   type ArchStyleId,
@@ -226,6 +233,7 @@ export function App() {
     moodSticker: null,
     nowPlaying: null,
     trailSkin: 'iridescent-impression',
+    motionSkinV4: 'auto',
   }));
 
   const [savedPlaces, setSavedPlaces] = useState<SavedPlace[]>([]);
@@ -562,7 +570,10 @@ export function App() {
         setTrailEngineMode(storedTrailEngineMode);
       }
       if (storedTrailV3Scheme) setTrailV3Scheme(storedTrailV3Scheme);
-      if (storedMotionSkinV4) setMotionSkinV4(storedMotionSkinV4);
+      if (storedMotionSkinV4) {
+        setMotionSkinV4(storedMotionSkinV4);
+        setUser((u) => ({ ...u, motionSkinV4: storedMotionSkinV4 }));
+      }
       if (storedVisitedLandmarks && Array.isArray(storedVisitedLandmarks)) {
         setVisitedLandmarkIds(storedVisitedLandmarks);
       }
@@ -2840,6 +2851,16 @@ export function App() {
           setMotionSkinV4(skin);
           setTrailEngineMode('v4');
           setRainbowTrailsEnabled(true);
+          setUser((u) => {
+            const next = { ...u, motionSkinV4: skin };
+            latestUserRef.current = next;
+            if (latestSyncConfigRef.current.enabled && latestSyncConfigRef.current.roomCode.trim()) {
+              syncClientRef.current?.publishLocation(
+                buildPublishableLocation(latestSyncConfigRef.current.roomCode.trim(), next, latestPrivacyRef.current),
+              );
+            }
+            return next;
+          });
           const meta = getMotionSkinV4Meta(skin);
           showToast(`已切换 V4 残影：${meta.previewGlyph} ${meta.name}`);
         }}
@@ -2993,80 +3014,103 @@ export function App() {
         </div>
       )}
 
-      {showTrailLab && (
-        <TrailDesignLab
-          currentSkin={trailSkin}
-          currentMotionSkinV4={motionSkinV4}
-          onApplyMotionSkinV4={(skin) => {
-            setMotionSkinV4(skin);
-            setTrailEngineMode('v4');
-            setRainbowTrailsEnabled(true);
-            const meta = getMotionSkinV4Meta(skin);
-            showToast(`已应用 V4 离散残影：${meta.previewGlyph} ${meta.name}`);
-          }}
-          onApplySkin={(skin) => {
-            setTrailSkin(skin);
-            setRainbowTrailsEnabled(true);
-            setUser((u) => ({ ...u, trailSkin: skin }));
-            const meta = getTrailSkinMeta(skin);
-            showToast(`已应用拖尾皮肤：${meta.code}. ${meta.name} ✨`);
-          }}
-          onExit={() => {
-            setShowTrailLab(false);
-            if (typeof window !== 'undefined' && window.location.search.includes('lab=trails')) {
-              try {
-                window.history.replaceState({}, '', `${window.location.origin}${window.location.pathname}`);
-              } catch {
-                // Ignore history error
-              }
-            }
-          }}
-        />
-      )}
+      {(showTrailLab || showLandmarkLab || showGallery) && (
+        <React.Suspense
+          fallback={
+            <div className="fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/90 text-xs font-bold text-slate-200 backdrop-blur-md">
+              <div className="glass-card flex items-center gap-2 rounded-2xl px-4 py-3">
+                <span className="h-2.5 w-2.5 animate-ping rounded-full bg-indigo-400" />
+                <span>正在加载实验室资源…</span>
+              </div>
+            </div>
+          }
+        >
+          {showTrailLab && (
+            <TrailDesignLab
+              currentSkin={trailSkin}
+              currentMotionSkinV4={motionSkinV4}
+              onApplyMotionSkinV4={(skin) => {
+                setMotionSkinV4(skin);
+                setTrailEngineMode('v4');
+                setRainbowTrailsEnabled(true);
+                setUser((u) => {
+                  const next = { ...u, motionSkinV4: skin };
+                  latestUserRef.current = next;
+                  if (latestSyncConfigRef.current.enabled && latestSyncConfigRef.current.roomCode.trim()) {
+                    syncClientRef.current?.publishLocation(
+                      buildPublishableLocation(latestSyncConfigRef.current.roomCode.trim(), next, latestPrivacyRef.current),
+                    );
+                  }
+                  return next;
+                });
+                const meta = getMotionSkinV4Meta(skin);
+                showToast(`已应用 V4 离散残影：${meta.previewGlyph} ${meta.name}`);
+              }}
+              onApplySkin={(skin) => {
+                setTrailSkin(skin);
+                setRainbowTrailsEnabled(true);
+                setUser((u) => ({ ...u, trailSkin: skin }));
+                const meta = getTrailSkinMeta(skin);
+                showToast(`已应用拖尾皮肤：${meta.code}. ${meta.name} ✨`);
+              }}
+              onExit={() => {
+                setShowTrailLab(false);
+                if (typeof window !== 'undefined' && window.location.search.includes('lab=trails')) {
+                  try {
+                    window.history.replaceState({}, '', `${window.location.origin}${window.location.pathname}`);
+                  } catch {
+                    // Ignore history error
+                  }
+                }
+              }}
+            />
+          )}
 
-      {showLandmarkLab && (
-        <LandmarkDesignLab
-          currentStyle={archStyle}
-          onApplyStyle={(style) => {
-            setArchStyle(style);
-            setShowLandmarks(true);
-            const meta = getArchStyleMeta(style);
-            showToast(`已应用建筑风格：${meta.code}. ${meta.name}`);
-          }}
-          onExit={() => {
-            setShowLandmarkLab(false);
-            if (typeof window !== 'undefined' && window.location.search.includes('lab=landmarks')) {
-              try {
-                window.history.replaceState({}, '', `${window.location.origin}${window.location.pathname}`);
-              } catch {
-                // Ignore history error
-              }
-            }
-          }}
-        />
-      )}
+          {showLandmarkLab && (
+            <LandmarkDesignLab
+              currentStyle={archStyle}
+              onApplyStyle={(style) => {
+                setArchStyle(style);
+                setShowLandmarks(true);
+                const meta = getArchStyleMeta(style);
+                showToast(`已应用建筑风格：${meta.code}. ${meta.name}`);
+              }}
+              onExit={() => {
+                setShowLandmarkLab(false);
+                if (typeof window !== 'undefined' && window.location.search.includes('lab=landmarks')) {
+                  try {
+                    window.history.replaceState({}, '', `${window.location.origin}${window.location.pathname}`);
+                  } catch {
+                    // Ignore history error
+                  }
+                }
+              }}
+            />
+          )}
 
-      {showGallery && (
-        <VisualComparisonGallery
-          onOpenTrailLab={() => {
-            setShowGallery(false);
-            setShowTrailLab(true);
-          }}
-          onOpenLandmarkLab={() => {
-            setShowGallery(false);
-            setShowLandmarkLab(true);
-          }}
-          onExit={() => {
-            setShowGallery(false);
-            if (typeof window !== 'undefined' && window.location.search.includes('lab=gallery')) {
-              try {
-                window.history.replaceState({}, '', `${window.location.origin}${window.location.pathname}`);
-              } catch {
-                // Ignore history error
-              }
-            }
-          }}
-        />
+          {showGallery && (
+            <VisualComparisonGallery
+              onOpenTrailLab={() => {
+                setShowGallery(false);
+                setShowTrailLab(true);
+              }}
+              onOpenLandmarkLab={() => {
+                setShowGallery(false);
+                setShowLandmarkLab(true);
+              }}
+              onExit={() => {
+                setShowGallery(false);
+                if (typeof window !== 'undefined' && window.location.search.includes('lab=gallery')) {
+                  try {
+                    window.history.replaceState({}, '', `${window.location.origin}${window.location.pathname}`);
+                  } catch {
+                    // Ignore history error
+                  }
+                }
+              }}
+            />
+          )}
+        </React.Suspense>
       )}
 
       <AchievementBanner

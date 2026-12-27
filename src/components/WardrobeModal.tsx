@@ -1,5 +1,5 @@
-import React from 'react';
-import { Shirt, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { ChevronDown, Shirt, X } from 'lucide-react';
 import type { MapLandmark } from '../utils/landmarks';
 import { TRAIL_SKIN_META, type TrailSkinId } from '../trails/types';
 import { TRAIL_V3_ASSETS, type TrailV3SchemeId } from '../trailsV3/types';
@@ -80,6 +80,8 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
   onOpenGallery,
   onFlyToLandmark,
 }) => {
+  const [showLabs, setShowLabs] = useState(false);
+
   if (!open) return null;
 
   return (
@@ -112,17 +114,13 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
         </div>
 
         <div className="no-scrollbar flex-1 space-y-3 overflow-y-auto pr-0.5">
-          {/* 1. 移动残影个性皮肤 */}
+          {/* 1. 移动残影个性皮肤（简洁正式版视图） */}
           <div className="space-y-2 rounded-2xl border border-indigo-400/25 bg-indigo-500/10 p-3">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <div className="text-xs font-black text-indigo-100">✨ 移动残影个性皮肤</div>
                 <div className="text-[10px] text-slate-300/90">
-                  {trailEngineMode === 'v4'
-                    ? 'V4 离散残影 · 短小、散乱、灵动、无连线'
-                    : trailEngineMode === 'v3'
-                      ? 'V3.0 旧版连续丝带（对照模式）'
-                      : 'V2.0 旧版薄膜干涉（对照模式）'}
+                  联机时双方可互看各自选择的残影皮肤
                 </div>
               </div>
               <button
@@ -140,153 +138,53 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/10 bg-white/5 p-1">
-              {(
-                [
-                  { id: 'v4', label: 'V4 离散残影' },
-                  { id: 'v3', label: 'V3 丝带 (旧)' },
-                  { id: 'v2', label: 'V2 薄膜 (旧)' },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => onToggleTrailEngineMode(opt.id)}
-                  className={`rounded-lg py-1 text-[10px] font-bold transition ${
-                    trailEngineMode === opt.id
-                      ? 'bg-[#dfd3be]/25 text-[#f7f4ee] shadow-sm'
-                      : 'text-slate-300 hover:bg-white/8'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-
-            {trailEngineMode === 'v4' ? (
-              <div className="grid grid-cols-2 gap-1.5">
-                {MOTION_SKIN_V4_META.map((m) => {
-                  const active = motionSkinV4 === m.id;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => onSelectMotionSkinV4(m.id)}
-                      className={`rounded-xl border p-2 text-left transition ${
-                        active
-                          ? 'border-[#dfd3be] bg-white/15 text-[#f7f4ee]'
-                          : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                      } ${m.id === 'auto' ? 'col-span-2' : ''}`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 truncate text-[11px] font-bold">
-                          <span>{m.previewGlyph}</span>
-                          <span className="truncate">
-                            {m.code === 'AUTO' ? m.name : `${m.code}. ${m.name}`}
-                          </span>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-0.5">
-                          {m.swatches.map((hex) => (
-                            <span
-                              key={hex}
-                              className="h-2 w-2 rounded-full border border-white/30"
-                              style={{ backgroundColor: hex }}
-                            />
-                          ))}
-                        </div>
-                      </div>
-                      <div className="mt-0.5 truncate text-[9px] text-slate-400">
-                        {m.referenceNote}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : trailEngineMode === 'v3' ? (
-              <div className="grid grid-cols-2 gap-1.5">
-                {TRAIL_V3_ASSETS.map((m) => {
-                  const active = trailV3Scheme === m.id;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => onSelectTrailV3Scheme(m.id)}
-                      className={`rounded-xl border p-2 text-left transition ${
-                        active
-                          ? 'border-[#dfd3be] bg-white/15 text-[#f7f4ee]'
-                          : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                      }`}
-                    >
-                      <div className="truncate text-[11px] font-bold">
-                        {m.code}. {m.name}
-                      </div>
-                      <div className="truncate text-[9px] text-slate-400">{m.referenceNote}</div>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 gap-1.5">
-                {TRAIL_SKIN_META.map((m) => {
-                  const active = trailSkin === m.id;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => onSelectTrailSkin(m.id)}
-                      className={`flex items-center gap-2 rounded-xl border p-2 text-left transition ${
-                        active
-                          ? 'border-fuchsia-300 bg-white/15 text-white'
-                          : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                      }`}
-                    >
-                      <span
-                        className="h-6 w-6 shrink-0 rounded-lg border border-white/40 shadow"
-                        style={{ background: m.swatchGradient }}
-                      />
-                      <div className="min-w-0">
-                        <div className="truncate text-[11px] font-black">
-                          {m.code}. {m.name}
-                        </div>
-                        <div className="truncate text-[9px] text-slate-400">{m.enName}</div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
             <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenTrailLab();
-                }}
-                className="rounded-xl border border-white/15 bg-white/8 py-2 text-[10px] font-bold text-[#f4f1ea] hover:bg-white/15"
-              >
-                离散运动实验场 →
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenGallery();
-                }}
-                className="rounded-xl border border-[#dfd3be]/45 bg-[#dfd3be]/18 py-2 text-[10px] font-bold text-[#f4f1ea] hover:bg-[#dfd3be]/28"
-              >
-                全局视觉对比画廊 →
-              </button>
+              {MOTION_SKIN_V4_META.map((m) => {
+                const active = trailEngineMode === 'v4' && motionSkinV4 === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => onSelectMotionSkinV4(m.id)}
+                    className={`rounded-xl border p-2 text-left transition ${
+                      active
+                        ? 'border-[#dfd3be] bg-white/15 text-[#f7f4ee]'
+                        : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                    } ${m.id === 'auto' ? 'col-span-2' : ''}`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 truncate text-[11px] font-bold">
+                        <span>{m.previewGlyph}</span>
+                        <span className="truncate">
+                          {m.code === 'AUTO' ? m.name : `${m.code}. ${m.name}`}
+                        </span>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        {m.swatches.map((hex) => (
+                          <span
+                            key={hex}
+                            className="h-2 w-2 rounded-full border border-white/30"
+                            style={{ backgroundColor: hex }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                    <div className="mt-0.5 truncate text-[9px] text-slate-400">
+                      {m.referenceNote}
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          {/* 2. 3D 建筑印象地标（全国 33 座全升级） */}
+          {/* 2. 3D 建筑印象地标（全国 33 座） */}
           <div className="space-y-2 rounded-2xl border border-[#dfd3be]/25 bg-[#dfd3be]/10 p-3">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <div className="text-xs font-black text-[#f7f4ee]">🏛️ 3D 建筑印象地标（全国 33 座全升级）</div>
+                <div className="text-xs font-black text-[#f7f4ee]">🏛️ 3D 建筑印象地标（全国 33 座）</div>
                 <div className="text-[10px] text-slate-300/90">
-                  微缩结构 × 北欧极简 × 四时印象光影 · 远距自动回退 2D 图标
+                  微缩结构 × 北欧极简 × 四时印象光影
                 </div>
               </div>
               <button
@@ -347,38 +245,6 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                   {opt.label}
                 </button>
               ))}
-            </div>
-
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenLandmarkLab();
-                }}
-                className="rounded-xl border border-[#dfd3be]/45 bg-[#dfd3be]/18 py-2 text-[10px] font-bold text-[#f4f1ea] hover:bg-[#dfd3be]/28"
-              >
-                3D 地标展览馆（33 座）→
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onFlyToLandmark({
-                    id: PING_AN_ASSET.landmarkId,
-                    name: PING_AN_ASSET.name,
-                    city: PING_AN_ASSET.city,
-                    kind: 'landmark',
-                    artId: 'pingan_fc',
-                    coord: PING_AN_ASSET.coord,
-                    tagline: '599.1m · KPF 建筑微缩三维基准',
-                    accent: '#8ea4bc',
-                  });
-                }}
-                className="rounded-xl border border-white/15 bg-white/8 py-2 text-[10px] font-bold text-slate-200 hover:bg-white/15"
-              >
-                飞往平安金融中心
-              </button>
             </div>
 
             <div className="flex flex-wrap gap-1 pt-0.5">
@@ -513,6 +379,163 @@ export const WardrobeModal: React.FC<WardrobeModalProps> = ({
                 />
               </button>
             </div>
+          </div>
+
+          {/* 4. 折叠收纳：设计实验室与旧版对照（保持主面板清爽） */}
+          <div className="rounded-2xl border border-white/10 bg-white/[0.04]">
+            <button
+              type="button"
+              onClick={() => setShowLabs((v) => !v)}
+              className="flex w-full items-center justify-between px-3 py-2.5 text-left text-[11px] font-bold text-slate-300 transition hover:text-white"
+              aria-expanded={showLabs}
+            >
+              <span>🧪 设计实验室与旧版对照</span>
+              <ChevronDown
+                className={`h-4 w-4 transition-transform duration-200 ${
+                  showLabs ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {showLabs && (
+              <div className="space-y-2 border-t border-white/10 p-3 pt-2.5">
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenLandmarkLab();
+                    }}
+                    className="rounded-xl border border-[#dfd3be]/45 bg-[#dfd3be]/15 py-2 text-[10px] font-bold text-[#f4f1ea] hover:bg-[#dfd3be]/25"
+                  >
+                    3D 地标展览馆（33 座）→
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenTrailLab();
+                    }}
+                    className="rounded-xl border border-white/15 bg-white/8 py-2 text-[10px] font-bold text-[#f4f1ea] hover:bg-white/15"
+                  >
+                    离散运动实验场 →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenGallery();
+                    }}
+                    className="rounded-xl border border-white/15 bg-white/8 py-2 text-[10px] font-bold text-[#f4f1ea] hover:bg-white/15"
+                  >
+                    全局视觉对比画廊 →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onFlyToLandmark({
+                        id: PING_AN_ASSET.landmarkId,
+                        name: PING_AN_ASSET.name,
+                        city: PING_AN_ASSET.city,
+                        kind: 'landmark',
+                        artId: 'pingan_fc',
+                        coord: PING_AN_ASSET.coord,
+                        tagline: '599.1m · KPF 建筑微缩三维基准',
+                        accent: '#8ea4bc',
+                      });
+                    }}
+                    className="rounded-xl border border-white/15 bg-white/8 py-2 text-[10px] font-bold text-slate-200 hover:bg-white/15"
+                  >
+                    飞往平安金融中心
+                  </button>
+                </div>
+
+                <div className="pt-1">
+                  <div className="mb-1 text-[10px] font-semibold text-slate-400">
+                    残影引擎版本切换（调试/回滚对照）
+                  </div>
+                  <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/10 bg-white/5 p-1">
+                    {(
+                      [
+                        { id: 'v4', label: 'V4 离散残影' },
+                        { id: 'v3', label: 'V3 丝带 (旧)' },
+                        { id: 'v2', label: 'V2 薄膜 (旧)' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onToggleTrailEngineMode(opt.id)}
+                        className={`rounded-lg py-1 text-[10px] font-bold transition ${
+                          trailEngineMode === opt.id
+                            ? 'bg-[#dfd3be]/25 text-[#f7f4ee] shadow-sm'
+                            : 'text-slate-300 hover:bg-white/8'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {trailEngineMode === 'v3' && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {TRAIL_V3_ASSETS.map((m) => {
+                      const active = trailV3Scheme === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => onSelectTrailV3Scheme(m.id)}
+                          className={`rounded-xl border p-2 text-left transition ${
+                            active
+                              ? 'border-[#dfd3be] bg-white/15 text-[#f7f4ee]'
+                              : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          <div className="truncate text-[11px] font-bold">
+                            {m.code}. {m.name}
+                          </div>
+                          <div className="truncate text-[9px] text-slate-400">{m.referenceNote}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {trailEngineMode === 'v2' && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {TRAIL_SKIN_META.map((m) => {
+                      const active = trailSkin === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => onSelectTrailSkin(m.id)}
+                          className={`flex items-center gap-2 rounded-xl border p-2 text-left transition ${
+                            active
+                              ? 'border-fuchsia-300 bg-white/15 text-white'
+                              : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          <span
+                            className="h-6 w-6 shrink-0 rounded-lg border border-white/40 shadow"
+                            style={{ background: m.swatchGradient }}
+                          />
+                          <div className="min-w-0">
+                            <div className="truncate text-[11px] font-black">
+                              {m.code}. {m.name}
+                            </div>
+                            <div className="truncate text-[9px] text-slate-400">{m.enName}</div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </div>

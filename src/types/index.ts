@@ -1,4 +1,5 @@
 import type { TrailSkinId } from '../trails/types';
+import type { MotionSkinV4Id } from '../motionV4/types';
 
 export interface LatLng {
   lat: number;
@@ -74,6 +75,7 @@ export interface Friend {
   moodSticker?: MoodStickerId;
   nowPlaying?: NowPlayingInfo | null;
   trailSkin?: TrailSkinId;
+  motionSkinV4?: MotionSkinV4Id;
   lastUpdatedMs: number;
   waypoints: LatLng[];
   waypointIndex: number;
@@ -111,6 +113,7 @@ export interface UserState {
   moodSticker?: MoodStickerId;
   nowPlaying?: NowPlayingInfo | null;
   trailSkin?: TrailSkinId;
+  motionSkinV4?: MotionSkinV4Id;
 }
 
 export interface FogCell {

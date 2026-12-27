@@ -17,6 +17,7 @@ import type {
   WishlistPin,
 } from '../types';
 import type { TrailSkinId } from '../trails/types';
+import type { MotionSkinV4Id } from '../motionV4/types';
 import { resolveVisibleLocation } from '../utils/privacy';
 
 export interface SyncStatus {
@@ -45,6 +46,7 @@ export interface LocationSnapshot {
   moodSticker?: MoodStickerId;
   nowPlaying?: NowPlayingInfo | null;
   trailSkin?: TrailSkinId;
+  motionSkinV4?: MotionSkinV4Id;
   stayStartMs: number;
   updatedAtMs: number;
 }
@@ -131,6 +133,7 @@ export function buildPublishableLocation(
     moodSticker: user.moodSticker ?? null,
     nowPlaying: user.nowPlaying ?? null,
     trailSkin: user.trailSkin,
+    motionSkinV4: user.motionSkinV4,
     stayStartMs: user.stayStartMs || user.lastUpdatedMs || nowMs,
     updatedAtMs: nowMs,
   };
@@ -160,6 +163,7 @@ function snapshotToFriend(s: LocationSnapshot, prev?: Friend, nowMs: number = Da
     moodSticker: s.moodSticker !== undefined ? s.moodSticker : prev?.moodSticker ?? null,
     nowPlaying: s.nowPlaying !== undefined ? s.nowPlaying : prev?.nowPlaying ?? null,
     trailSkin: s.trailSkin !== undefined ? s.trailSkin : prev?.trailSkin,
+    motionSkinV4: s.motionSkinV4 !== undefined ? s.motionSkinV4 : prev?.motionSkinV4,
     lastUpdatedMs: s.updatedAtMs,
     waypoints: [],
     waypointIndex: 0,

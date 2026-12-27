@@ -1357,4 +1357,36 @@ describe('33-landmark global 3D asset registry (99 LOD meshes)', () => {
     const pa = ARCHITECTURAL_ASSETS.find((a) => a.landmarkId === 'lm-pingan-fc');
     expect(pa?.realHeightMeters).toBe(599.1);
   });
+
+  it('publishes chosen V4 motionSkinV4 in realtime location snapshots without SQL changes', () => {
+    const snap = buildPublishableLocation(
+      'love520',
+      {
+        id: 'u_me',
+        name: 'wonggin',
+        emoji: '😎',
+        avatarUrl: null,
+        colorFrom: '#6366f1',
+        colorTo: '#ec4899',
+        coord: { lat: 22.54, lng: 114.05 },
+        speedKmh: 12,
+        heading: 90,
+        battery: 85,
+        isCharging: false,
+        isRealGps: true,
+        gpsStatus: 'real',
+        accuracyMeters: 8,
+        lastUpdatedMs: 1000,
+        placeName: '',
+        placeEmoji: '',
+        stayStartMs: 1000,
+        statusBubble: '',
+        statusBubbleExpiresAt: 0,
+        motionSkinV4: 'petal',
+      },
+      DEFAULT_PRIVACY_SETTINGS,
+      2000,
+    );
+    expect(snap.motionSkinV4).toBe('petal');
+  });
 });
