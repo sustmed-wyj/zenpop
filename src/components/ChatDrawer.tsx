@@ -17,6 +17,7 @@ interface ChatDrawerProps {
   dailyStats: DailyInteractionStats;
   onClose: () => void;
   onSendMessage: (text: string) => void;
+  onRetryMessage: (msg: ChatMessage) => void;
   onSendVoice: (audioUrl: string, durationSec: number) => void;
   onOpenPhotoMoment: () => void;
   onPreviewPhoto: (url: string) => void;
@@ -38,6 +39,7 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
   dailyStats,
   onClose,
   onSendMessage,
+  onRetryMessage,
   onSendVoice,
   onOpenPhotoMoment,
   onPreviewPhoto,
@@ -274,9 +276,23 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
                       )}
                       {m.text && !m.audioUrl && <div>{m.text}</div>}
                     </div>
-                    <span className="mt-0.5 px-1 text-[9px] text-slate-500">
-                      {m.senderName} · {formatTimeHm(m.createdAtMs)}
-                    </span>
+                    <div className="mt-0.5 flex items-center gap-1.5 px-1 text-[9px] text-slate-500">
+                      <span>
+                        {m.senderName} · {formatTimeHm(m.createdAtMs)}
+                      </span>
+                      {isMe && m.deliveryStatus === 'pending' && (
+                        <span className="text-amber-300">发送中…</span>
+                      )}
+                      {isMe && m.deliveryStatus === 'failed' && (
+                        <button
+                          type="button"
+                          onClick={() => onRetryMessage(m)}
+                          className="font-bold text-rose-300 underline hover:text-rose-200"
+                        >
+                          发送失败 · 点击重试
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               );

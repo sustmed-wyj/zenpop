@@ -26,6 +26,7 @@ interface BottomDockProps {
   onOpenHeartbeat: () => void;
   onOpenTimeline: () => void;
   onTriggerDemoBump: () => void;
+  onOpenInvite?: () => void;
 }
 
 export const BottomDock: React.FC<BottomDockProps> = ({
@@ -43,6 +44,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   onOpenHeartbeat,
   onOpenTimeline,
   onTriggerDemoBump,
+  onOpenInvite,
 }) => {
   const showWalkButton = !useRealGps || isSimWalk;
   return (
@@ -125,8 +127,19 @@ export const BottomDock: React.FC<BottomDockProps> = ({
       {/* Friend Avatar Carousel */}
       <div className="pointer-events-auto aa-hud-pill flex max-w-full items-center gap-2.5 overflow-x-auto rounded-full px-3.5 py-2 no-scrollbar">
         {friends.length === 0 ? (
-          <div className="aa-hud-muted px-3 py-2 text-xs font-semibold">
-            等待另一半或好友加入房间…
+          <div className="flex items-center gap-2.5 px-2 py-1">
+            <span className="aa-hud-muted text-xs font-semibold">
+              等待另一半加入房间
+            </span>
+            {onOpenInvite && (
+              <button
+                type="button"
+                onClick={onOpenInvite}
+                className="rounded-full bg-gradient-to-r from-indigo-500 to-pink-500 px-3 py-1.5 text-[11px] font-black text-white shadow hover:brightness-110 active:scale-95"
+              >
+                💌 邀请加入
+              </button>
+            )}
           </div>
         ) : (
           friends.map((f) => {

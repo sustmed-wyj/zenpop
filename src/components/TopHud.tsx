@@ -15,20 +15,22 @@ import {
 } from 'lucide-react';
 import type {
   CityPreset,
+  ConnectionState,
   FogStats,
   MapStyleId,
-  PrivacyMode,
+  ShareStatus,
   SyncConfig,
   UserState,
   WeatherInfo,
 } from '../types';
-import { PRIVACY_MODE_META } from '../utils/privacy';
+import { SHARE_STATUS_META } from '../utils/privacy';
 import { formatDuration, formatSpeedLabel } from '../utils/coordTransform';
 
 interface TopHudProps {
   city: CityPreset;
   user: UserState;
-  privacyMode: PrivacyMode;
+  shareStatus: ShareStatus;
+  connectionState: ConnectionState;
   fogEnabled: boolean;
   fogStats: FogStats;
   mapStyle: MapStyleId;
@@ -65,7 +67,8 @@ const MAP_STYLE_LABELS: Record<MapStyleId, { name: string; emoji: string }> = {
 export const TopHud: React.FC<TopHudProps> = ({
   city,
   user,
-  privacyMode,
+  shareStatus,
+  connectionState,
   fogEnabled,
   fogStats,
   mapStyle,
@@ -91,9 +94,29 @@ export const TopHud: React.FC<TopHudProps> = ({
   onOpenTimeline,
   onWeatherTap,
 }) => {
-  const privacyMeta = PRIVACY_MODE_META[privacyMode];
+  const privacyMeta = SHARE_STATUS_META[shareStatus];
   const speedInfo = formatSpeedLabel(user.speedKmh);
   const styleMeta = MAP_STYLE_LABELS[mapStyle];
+  const inRoom =
+    syncConfig.enabled && syncConfig.transport !== 'off' && syncConfig.roomCode.trim().length > 0;
+  const connDotColor =
+    connectionState === 'connected'
+      ? 'bg-emerald-500 animate-pulse'
+      : connectionState === 'connecting' || connectionState === 'reconnecting'
+        ? 'bg-amber-400 animate-pulse'
+        : 'bg-rose-400';
+  const connLabel =
+    connectionState === 'connected'
+      ? `${realFriendCount}人在线`
+      : connectionState === 'connecting'
+        ? '连接中'
+        : connectionState === 'reconnecting'
+          ? '重连中'
+          : connectionState === 'offline'
+            ? '离线'
+            : connectionState === 'error'
+              ? '连接失败'
+              : '未连接';
 
   return (
     <div className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-start justify-between gap-2 px-3 pt-safe">
@@ -211,19 +234,19 @@ export const TopHud: React.FC<TopHudProps> = ({
               </span>
             </div>
           )}
-          {syncConfig.enabled && syncConfig.transport !== 'off' && syncConfig.roomCode.trim() && (
+          {inRoom && (
             <button
               onClick={onOpenSettings}
               className="aa-hud-pill flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums hover:scale-[1.03]"
             >
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+              <span className={`h-1.5 w-1.5 rounded-full ${connDotColor}`} />
               <span>
-                {syncConfig.transport === 'local-room' ? '双窗联机' : '云端房间'}{' '}
-                {syncConfig.roomCode.trim()} · {realFriendCount}人在线
+                {syncConfig.transport === 'local-room' ? '双窗' : '房间'}{' '}
+                {syncConfig.roomCode.trim()} · {connLabel}
               </span>
             </button>
           )}
-          {bgActive && (
+          {bgActive && shareStatus !== 'off' && (
             <button
               onClick={onOpenSettings}
               className="aa-hud-pill flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
@@ -232,7 +255,15 @@ export const TopHud: React.FC<TopHudProps> = ({
               <span>后台守护中</span>
             </button>
           )}
-          {privacyMode !== 'precise' && (
+          {inRoom && shareStatus === 'off' ? (
+            <button
+              onClick={onOpenPrivacy}
+              className="aa-hud-pill flex items-center gap-1.5 rounded-full border-slate-400/60 px-2.5 py-1 text-[11px] font-semibold hover:scale-[1.03] active:scale-95"
+            >
+              <span>🙈</span>
+              <span>已暂停共享 · 点此开启</span>
+            </button>
+          ) : shareStatus !== 'precise' && shareStatus !== 'off' ? (
             <button
               onClick={onOpenPrivacy}
               className="aa-hud-pill flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold hover:scale-[1.03] active:scale-95"
@@ -241,7 +272,7 @@ export const TopHud: React.FC<TopHudProps> = ({
               <span>{privacyMeta.emoji}</span>
               <span>幽灵：{privacyMeta.shortLabel}</span>
             </button>
-          )}
+          ) : null}
           {fogEnabled && (
             <div className="aa-hud-pill aa-hud-active flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums">
               <span>🌫️</span>
@@ -258,13 +289,13 @@ export const TopHud: React.FC<TopHudProps> = ({
         <div className="flex items-center gap-1.5">
           <button
             onClick={onOpenPrivacy}
-            title="隐私幽灵模式"
+            title="位置共享与隐私模式"
             className="aa-hud-pill relative flex h-9 w-9 items-center justify-center rounded-full hover:scale-105 active:scale-95"
             style={{
-              borderColor: privacyMode === 'precise' ? undefined : `${privacyMeta.color}aa`,
+              borderColor: shareStatus === 'precise' ? undefined : `${privacyMeta.color}aa`,
             }}
           >
-            <Ghost className="h-[18px] w-[18px]" style={{ color: privacyMode === 'precise' ? undefined : privacyMeta.color }} />
+            <Ghost className="h-[18px] w-[18px]" style={{ color: shareStatus === 'precise' ? undefined : privacyMeta.color }} />
             <span
               className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-white dark:border-slate-900"
               style={{ backgroundColor: privacyMeta.color }}

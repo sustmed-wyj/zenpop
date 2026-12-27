@@ -2,10 +2,12 @@ import React, { useRef, useState } from 'react';
 import {
   Battery,
   Check,
+  ChevronDown,
   Cloud,
   Copy,
   Download,
   Link2,
+  LogOut,
   MapPin,
   Plus,
   RefreshCw,
@@ -14,14 +16,16 @@ import {
   Trash2,
   Upload,
   UserCircle,
+  Wrench,
   X,
 } from 'lucide-react';
-import schemaSqlRaw from '../../supabase/schema.sql?raw';
+import schemaSqlRaw from '../../supabase/schema_v2_secure.sql?raw';
 import { APP_VERSION, DEFAULT_APK_URL } from '../services/updateService';
 import type {
   BackgroundKeepAliveMode,
   BackgroundStatus,
   CityPreset,
+  ConnectionState,
   Friend,
   SavedPlace,
   SyncConfig,
@@ -32,7 +36,12 @@ import { CITY_PRESETS } from '../services/simulation';
 import { getSyncStatus } from '../services/syncService';
 import { formatDuration } from '../utils/coordTransform';
 import { PLACE_PRESETS } from '../utils/places';
-import { buildInviteUrl, decodeInviteCode, encodeInviteCode } from '../utils/invite';
+import {
+  buildInviteUrl,
+  decodeInviteCode,
+  encodeInviteCode,
+  type InvitePayload,
+} from '../utils/invite';
 import { buildIosShortcutGuide } from '../utils/iosShortcut';
 import { getFeaturedLandmarks, type MapLandmark } from '../utils/landmarks';
 import {
@@ -49,6 +58,7 @@ interface SettingsModalProps {
   useRealGps: boolean;
   gpsStatus: 'locating' | 'real' | 'sim' | 'denied';
   syncConfig: SyncConfig;
+  connectionState: ConnectionState;
   bgStatus: BackgroundStatus;
   bgEnabled: boolean;
   bgMode: BackgroundKeepAliveMode;
@@ -56,6 +66,8 @@ interface SettingsModalProps {
   onSelectCity: (city: CityPreset) => void;
   onToggleRealGps: (next: boolean) => void;
   onUpdateSyncConfig: (next: SyncConfig) => void;
+  onPreviewInvite: (payload: InvitePayload) => void;
+  onLeaveRoom: () => void;
   onToggleBgKeepAlive: (next: boolean) => void;
   onChangeBgMode: (mode: BackgroundKeepAliveMode) => void;
   onFlyToLandmark: (landmark: MapLandmark) => void;
@@ -82,6 +94,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useRealGps,
   gpsStatus,
   syncConfig,
+  connectionState,
   bgStatus,
   bgEnabled,
   bgMode,
@@ -89,6 +102,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSelectCity,
   onToggleRealGps,
   onUpdateSyncConfig,
+  onPreviewInvite,
+  onLeaveRoom,
   onToggleBgKeepAlive,
   onChangeBgMode,
   onFlyToLandmark,
@@ -108,11 +123,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [customPlaceName, setCustomPlaceName] = useState('');
   const [customPlaceEmoji, setCustomPlaceEmoji] = useState('📍');
+  const [devConfigOpen, setDevConfigOpen] = useState(
+    () => !syncConfig.supabaseUrl.trim() || !syncConfig.supabaseAnonKey.trim(),
+  );
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
 
   if (!open) return null;
 
-  const syncStatus = getSyncStatus(syncConfig);
+  const syncStatus = getSyncStatus(syncConfig, connectionState);
   const iosGuide = buildIosShortcutGuide(syncConfig, user);
   const isLocalhost =
     typeof window !== 'undefined' &&
@@ -184,17 +202,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       onToast('口令或链接格式无效，请检查后重试');
       return;
     }
-    onUpdateSyncConfig({
-      ...syncConfig,
-      enabled: true,
-      transport: decoded.transport,
-      roomCode: decoded.roomCode,
-      supabaseUrl: decoded.supabaseUrl ?? syncConfig.supabaseUrl,
-      supabaseAnonKey: decoded.supabaseAnonKey ?? syncConfig.supabaseAnonKey,
-      showDemoFriends: false,
-    });
     setJoinInput('');
-    onToast(`已加入房间「${decoded.roomCode}」🎉`);
+    onPreviewInvite(decoded);
   };
 
   return (
@@ -285,47 +294,64 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 {syncConfig.transport === 'supabase' && (
-                  <>
-                    <input
-                      type="text"
-                      placeholder="Supabase Project URL (https://xxx.supabase.co)"
-                      value={syncConfig.supabaseUrl}
-                      onChange={(e) =>
-                        onUpdateSyncConfig({ ...syncConfig, supabaseUrl: e.target.value })
-                      }
-                      className="w-full rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-indigo-400 focus:outline-none"
-                    />
-                    <input
-                      type="password"
-                      placeholder="Supabase Anon Public Key"
-                      value={syncConfig.supabaseAnonKey}
-                      onChange={(e) =>
-                        onUpdateSyncConfig({ ...syncConfig, supabaseAnonKey: e.target.value })
-                      }
-                      className="w-full rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-indigo-400 focus:outline-none"
-                    />
-                    <p className="text-[10px] text-slate-400">
-                      建表脚本见项目 <code className="text-indigo-300">supabase/schema.sql</code>（免费档 0 元，两人用绰绰有余）。
-                    </p>
+                  <div className="rounded-xl border border-white/10 bg-slate-950/45">
                     <button
                       type="button"
-                      onClick={() =>
-                        copyText(
-                          'schema',
-                          schemaSqlRaw,
-                          '已复制最新建表 SQL！粘到 Supabase SQL Editor 点 Run 即可升级离线历史表',
-                        )
-                      }
-                      className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/20 py-2 text-[11px] font-bold text-indigo-100 hover:bg-indigo-500/35"
+                      onClick={() => setDevConfigOpen((v) => !v)}
+                      className="flex w-full items-center justify-between px-3 py-2 text-[11px] font-bold text-slate-300 hover:text-white"
                     >
-                      {copiedKey === 'schema' ? (
-                        <Check className="h-3.5 w-3.5" />
-                      ) : (
-                        <Copy className="h-3.5 w-3.5" />
-                      )}
-                      <span>{copiedKey === 'schema' ? '已复制最新建表 SQL' : '复制最新建表 SQL'}</span>
+                      <span className="flex items-center gap-1.5">
+                        <Wrench className="h-3.5 w-3.5 text-indigo-300" />
+                        <span>开发者 / 自建后端配置</span>
+                      </span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform ${devConfigOpen ? 'rotate-180' : ''}`}
+                      />
                     </button>
-                  </>
+                    {devConfigOpen && (
+                      <div className="space-y-2 border-t border-white/10 p-2.5">
+                        <input
+                          type="text"
+                          placeholder="Supabase Project URL (https://xxx.supabase.co)"
+                          value={syncConfig.supabaseUrl}
+                          onChange={(e) =>
+                            onUpdateSyncConfig({ ...syncConfig, supabaseUrl: e.target.value })
+                          }
+                          className="w-full rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-indigo-400 focus:outline-none"
+                        />
+                        <input
+                          type="password"
+                          placeholder="Supabase Anon Public Key"
+                          value={syncConfig.supabaseAnonKey}
+                          onChange={(e) =>
+                            onUpdateSyncConfig({ ...syncConfig, supabaseAnonKey: e.target.value })
+                          }
+                          className="w-full rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-indigo-400 focus:outline-none"
+                        />
+                        <p className="text-[10px] leading-relaxed text-slate-400">
+                          推荐使用安全版 <code className="text-indigo-300">supabase/schema_v2_secure.sql</code>（匿名 Auth + 房间成员 RLS）；需回退时见 <code className="text-slate-300">rollback_to_v1.sql</code>。
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            copyText(
+                              'schema',
+                              schemaSqlRaw,
+                              '已复制 v2 安全建表 SQL！粘到 Supabase SQL Editor 点 Run 即可',
+                            )
+                          }
+                          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/20 py-2 text-[11px] font-bold text-indigo-100 hover:bg-indigo-500/35"
+                        >
+                          {copiedKey === 'schema' ? (
+                            <Check className="h-3.5 w-3.5" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" />
+                          )}
+                          <span>{copiedKey === 'schema' ? '已复制 v2 安全 SQL' : '复制 v2 安全建表 SQL'}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 )}
 
                 {syncConfig.transport === 'local-room' && (
@@ -436,6 +462,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     ))}
                   </div>
                 )}
+                <button
+                  type="button"
+                  onClick={onLeaveRoom}
+                  className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-xl border border-rose-400/30 bg-rose-500/15 py-2 text-[11px] font-bold text-rose-100 hover:bg-rose-500/30"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>退出当前房间并清空本地房间会话</span>
+                </button>
               </div>
             )}
 
@@ -572,28 +606,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </ol>
 
               {iosGuide.ready ? (
-                <div className="mt-2.5 grid grid-cols-3 gap-1.5">
-                  <button
-                    onClick={() => copyText('ios-url', iosGuide.endpointUrl, '已复制上报 URL ✅')}
-                    className="flex items-center justify-center gap-1 rounded-xl bg-white/15 py-2 text-[10px] font-bold text-white hover:bg-white/25"
-                  >
-                    {copiedKey === 'ios-url' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                    <span>复制 URL</span>
-                  </button>
-                  <button
-                    onClick={() => copyText('ios-key', iosGuide.headers.apikey, '已复制 Anon Key ✅')}
-                    className="flex items-center justify-center gap-1 rounded-xl bg-white/15 py-2 text-[10px] font-bold text-white hover:bg-white/25"
-                  >
-                    {copiedKey === 'ios-key' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                    <span>复制 Key</span>
-                  </button>
-                  <button
-                    onClick={() => copyText('ios-json', iosGuide.jsonTemplate, '已复制 JSON 模板 ✅')}
-                    className="flex items-center justify-center gap-1 rounded-xl bg-pink-500/35 py-2 text-[10px] font-bold text-white hover:bg-pink-500/50"
-                  >
-                    {copiedKey === 'ios-json' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                    <span>JSON 模板</span>
-                  </button>
+                <div className="mt-2.5 space-y-2">
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      onClick={() => copyText('ios-url', iosGuide.endpointUrl, '已复制上报 URL ✅')}
+                      className="flex items-center justify-center gap-1 rounded-xl bg-white/15 py-2 text-[10px] font-bold text-white hover:bg-white/25"
+                    >
+                      {copiedKey === 'ios-url' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                      <span>复制 URL</span>
+                    </button>
+                    <button
+                      onClick={() => copyText('ios-key', iosGuide.headers.apikey, '已复制 Anon Key ✅')}
+                      className="flex items-center justify-center gap-1 rounded-xl bg-white/15 py-2 text-[10px] font-bold text-white hover:bg-white/25"
+                    >
+                      {copiedKey === 'ios-key' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                      <span>复制 Key</span>
+                    </button>
+                    <button
+                      onClick={() => copyText('ios-json', iosGuide.jsonTemplate, '已复制 JSON 模板 ✅')}
+                      className="flex items-center justify-center gap-1 rounded-xl bg-pink-500/35 py-2 text-[10px] font-bold text-white hover:bg-pink-500/50"
+                    >
+                      {copiedKey === 'ios-json' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                      <span>JSON 模板</span>
+                    </button>
+                  </div>
+                  <p className="rounded-xl bg-amber-500/15 px-2.5 py-1.5 text-[10px] leading-relaxed text-amber-100">
+                    {iosGuide.securityNotice}
+                  </p>
                 </div>
               ) : (
                 <p className="mt-2 rounded-xl bg-slate-950/50 px-2.5 py-2 text-[10px] text-amber-200/90">

@@ -11,7 +11,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import type { Friend, LatLng, PrivacyMode, WeatherInfo } from '../types';
+import type { Friend, LatLng, ShareStatus, WeatherInfo } from '../types';
 import {
   formatDistance,
   formatDuration,
@@ -19,14 +19,13 @@ import {
   formatSpeedLabel,
 } from '../utils/coordTransform';
 import { openAmapNavigation } from '../utils/amapLinks';
-import { PRIVACY_MODE_META } from '../utils/privacy';
+import { SHARE_STATUS_META } from '../utils/privacy';
 import { getMoodMeta } from '../utils/moods';
 
 interface FriendSheetProps {
   friend: Friend;
   distanceMeters: number;
-  effectivePrivacyForFriend: PrivacyMode;
-  hasCustomOverride: boolean;
+  roomShareStatus: ShareStatus;
   weather: WeatherInfo | null;
   unreadChatCount: number;
   isMidpointActive?: boolean;
@@ -34,11 +33,12 @@ interface FriendSheetProps {
   onClose: () => void;
   onSendEmoji: (emoji: string, sourceEvent?: { clientX: number; clientY: number }) => void;
   onPoke: (friend: Friend) => void;
+  onPeek: (friend: Friend) => void;
   onOpenChat: (friend: Friend) => void;
   onBumpTest: (friend: Friend) => void;
   onOpenMidpoint: (friend: Friend) => void;
   onOpenHeartbeat: (friend: Friend) => void;
-  onCyclePrivacyForFriend: (friendId: string) => void;
+  onOpenPrivacy: () => void;
 }
 
 const EMOJI_BAR = ['❤️', '🔥', '💩', '👻', '🎉', '🧊', '👀', '⚡'];
@@ -46,8 +46,7 @@ const EMOJI_BAR = ['❤️', '🔥', '💩', '👻', '🎉', '🧊', '👀', '�
 export const FriendSheet: React.FC<FriendSheetProps> = ({
   friend,
   distanceMeters,
-  effectivePrivacyForFriend,
-  hasCustomOverride,
+  roomShareStatus,
   weather,
   unreadChatCount,
   isMidpointActive,
@@ -55,16 +54,26 @@ export const FriendSheet: React.FC<FriendSheetProps> = ({
   onClose,
   onSendEmoji,
   onPoke,
+  onPeek,
   onOpenChat,
   onBumpTest,
   onOpenMidpoint,
   onOpenHeartbeat,
-  onCyclePrivacyForFriend,
+  onOpenPrivacy,
 }) => {
   const holdTimerRef = useRef<number | null>(null);
   const speedInfo = formatSpeedLabel(friend.speedKmh);
-  const privacyMeta = PRIVACY_MODE_META[effectivePrivacyForFriend];
+  const privacyMeta = SHARE_STATUS_META[roomShareStatus];
   const moodMeta = getMoodMeta(friend.moodSticker);
+  const isRealNoLocation =
+    Boolean(friend.isRealFriend) &&
+    (friend.shareStatus === 'off' || friend.capturedAtMs == null);
+  const locAgeMs =
+    friend.capturedAtMs != null ? Math.max(0, nowMs - friend.capturedAtMs) : null;
+  const presenceAgeMs = Math.max(
+    0,
+    nowMs - (friend.presenceAtMs ?? friend.lastUpdatedMs),
+  );
 
   const stopHold = () => {
     if (holdTimerRef.current !== null) {
@@ -145,33 +154,35 @@ export const FriendSheet: React.FC<FriendSheetProps> = ({
                     }`}
                   >
                     {friend.isOnline === false
-                      ? `离线 · ${formatDuration(nowMs - friend.lastUpdatedMs)}前`
-                      : '实时在线'}
+                      ? `设备离线 · ${formatDuration(presenceAgeMs)}前`
+                      : '设备在线'}
                   </span>
                 )}
                 <button
-                  onClick={() => onCyclePrivacyForFriend(friend.id)}
+                  type="button"
+                  onClick={onOpenPrivacy}
                   className="flex items-center gap-1 rounded-full border border-white/15 bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-slate-100 hover:bg-white/20"
-                  title="单独设置该好友看到的你的位置精度"
+                  title="查看或修改房间统一共享状态"
                 >
                   <Ghost className="h-3 w-3" style={{ color: privacyMeta.color }} />
-                  <span>
-                    对Ta：{privacyMeta.shortLabel}
-                    {hasCustomOverride ? '*' : ''}
-                  </span>
+                  <span>我：{privacyMeta.shortLabel}</span>
                 </button>
               </div>
 
               <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-300">
                 <span className="font-semibold text-white">
-                  {friend.placeEmoji} {friend.placeName}
+                  {isRealNoLocation ? '🙈 对方已暂停共享位置' : `${friend.placeEmoji} ${friend.placeName}`}
                 </span>
-                <span className="flex items-center gap-1 text-slate-400">
-                  <Clock className="h-3 w-3" />
-                  {friend.isMoving
-                    ? `${speedInfo.emoji} ${speedInfo.label} ${friend.speedKmh.toFixed(0)} km/h`
-                    : `已停留 ${formatDuration(nowMs - friend.stayStartMs)}`}
-                </span>
+                {!isRealNoLocation && (
+                  <span className="flex items-center gap-1 text-slate-400">
+                    <Clock className="h-3 w-3" />
+                    {friend.isRealFriend && locAgeMs !== null
+                      ? `位置更新于 ${locAgeMs < 60_000 ? '1 分钟内' : `${formatDuration(locAgeMs)}前`}`
+                      : friend.isMoving
+                        ? `${speedInfo.emoji} ${speedInfo.label} ${friend.speedKmh.toFixed(0)} km/h`
+                        : `已停留 ${formatDuration(nowMs - friend.stayStartMs)}`}
+                  </span>
+                )}
                 {weather && (
                   <span className="rounded-full bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-bold text-sky-100">
                     {weather.emoji} {weather.tempC}°C {weather.label}
@@ -229,8 +240,17 @@ export const FriendSheet: React.FC<FriendSheetProps> = ({
         <div className="mt-3 grid grid-cols-3 gap-2">
           <div className="rounded-2xl bg-white/5 px-3 py-2">
             <div className="text-[10px] text-slate-400">直线距离</div>
-            <div className="text-sm font-black text-white">{formatDistance(distanceMeters)}</div>
-            <div className="truncate text-[10px] text-slate-400">{formatEta(distanceMeters)}</div>
+            {isRealNoLocation ? (
+              <>
+                <div className="text-sm font-black text-slate-300">未共享</div>
+                <div className="truncate text-[10px] text-slate-500">等待对方开启</div>
+              </>
+            ) : (
+              <>
+                <div className="text-sm font-black text-white">{formatDistance(distanceMeters)}</div>
+                <div className="truncate text-[10px] text-slate-400">{formatEta(distanceMeters)}</div>
+              </>
+            )}
           </div>
 
           <div className="rounded-2xl bg-white/5 px-3 py-2">
@@ -331,25 +351,35 @@ export const FriendSheet: React.FC<FriendSheetProps> = ({
 
           <button
             onClick={() => openAmapNav(friend.coord, friend.name)}
-            className="flex items-center justify-center gap-1 rounded-2xl border border-white/15 bg-white/10 py-2.5 text-[11px] font-bold text-white transition hover:bg-white/20 active:scale-95"
+            disabled={isRealNoLocation}
+            className="flex items-center justify-center gap-1 rounded-2xl border border-white/15 bg-white/10 py-2.5 text-[11px] font-bold text-white transition hover:bg-white/20 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Navigation className="h-3.5 w-3.5 text-sky-300" />
             <span>导航</span>
           </button>
         </div>
 
-        <div className="mt-2 grid grid-cols-2 gap-1.5">
+        <div className="mt-2 grid grid-cols-3 gap-1.5">
           <button
             type="button"
             onClick={() => onOpenMidpoint(friend)}
-            className={`flex items-center justify-center gap-1 rounded-2xl border py-2 text-[11px] font-bold transition active:scale-[0.99] ${
+            disabled={isRealNoLocation}
+            className={`flex items-center justify-center gap-1 rounded-2xl border py-2 text-[11px] font-bold transition active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-40 ${
               isMidpointActive
                 ? 'border-pink-400 bg-gradient-to-r from-pink-500/35 to-indigo-500/35 text-white'
                 : 'border-white/15 bg-white/5 text-pink-100 hover:bg-white/15'
             }`}
           >
             <MapPin className="h-3.5 w-3.5 text-pink-300" />
-            <span>{isMidpointActive ? '已标中点' : '📍 约会中点'}</span>
+            <span>{isMidpointActive ? '已标中点' : '约会中点'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onPeek(friend)}
+            className="flex items-center justify-center gap-1 rounded-2xl border border-indigo-400/35 bg-indigo-500/20 py-2 text-[11px] font-bold text-indigo-100 transition hover:bg-indigo-500/35 active:scale-[0.99]"
+          >
+            <span>👀 打招呼</span>
           </button>
 
           <button

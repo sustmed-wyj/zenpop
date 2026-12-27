@@ -18,7 +18,13 @@ import { buildAmapNavUrls, buildAmapSearchUrls } from '../amapLinks';
 import { parseBackup, serializeBackup } from '../backup';
 import { compareVersions } from '../../services/updateService';
 import { computeCountdownDays, mergeCoupleRoomState, pickNearestCountdown } from '../roomState';
-import { DEFAULT_PRIVACY_SETTINGS, resolveVisibleLocation } from '../privacy';
+import {
+  DEFAULT_PRIVACY_SETTINGS,
+  resolvePublishableLocation,
+  resolveVisibleLocation,
+  sanitizePhotoLocation,
+} from '../privacy';
+import { computeRoomStorageScope, roomStorageKey } from '../roomStorage';
 import { buildInviteUrl, decodeInviteCode, encodeInviteCode } from '../invite';
 import { buildIosShortcutGuide } from '../iosShortcut';
 import { matchSavedPlace, updateStayTracker } from '../places';
@@ -29,7 +35,11 @@ import {
   recordDailyInteraction,
   totalTrackDistanceMeters,
 } from '../couple';
-import { mapWeatherCode, wttrCodeToWmoCode } from '../../services/weatherService';
+import {
+  coarsenWeatherCoord,
+  mapWeatherCode,
+  wttrCodeToWmoCode,
+} from '../../services/weatherService';
 import { classifyWeatherFx } from '../../components/WeatherFxOverlay';
 import { updateFriendTrails } from '../trails';
 import { resamplePolyline, smoothTrailPoints } from '../trailRenderer';
@@ -61,7 +71,12 @@ import {
 import { DEFAULT_TRAIL_V3_PARAMS, type GeoTrailPoint } from '../../trailsV3/types';
 import { addVisitedPoint, computeFogStats, coordToCellKey } from '../../services/fogOfWar';
 import { CITY_PRESETS } from '../../services/simulation';
-import { buildPublishableLocation } from '../../services/syncService';
+import {
+  buildPresenceHeartbeat,
+  buildPublishableLocation,
+  DEFAULT_SYNC_CONFIG,
+  getSyncStatus,
+} from '../../services/syncService';
 import type { UserState } from '../../types';
 
 describe('coordTransform', () => {
@@ -120,10 +135,11 @@ describe('privacy Ghost Mode', () => {
     expect(d).toBeLessThan(600);
   });
 
-  it('respects frozen coordinate and per-friend overrides', () => {
+  it('enforces uniform room-level privacy (ignores legacy perFriendOverrides)', () => {
     const frozenAt = { lat: 31.24, lng: 121.49 };
     const settings = {
       ...DEFAULT_PRIVACY_SETTINGS,
+      shareStatus: 'frozen' as const,
       globalMode: 'frozen' as const,
       frozenCoord: frozenAt,
       perFriendOverrides: {
@@ -135,8 +151,26 @@ describe('privacy Ghost Mode', () => {
     expect(globalView.coord).toEqual(frozenAt);
 
     const friendView = resolveVisibleLocation(real, settings, 'tangtang');
-    expect(friendView.mode).toBe('precise');
-    expect(friendView.coord).toEqual(real);
+    expect(friendView.mode).toBe('frozen');
+    expect(friendView.coord).toEqual(frozenAt);
+  });
+
+  it('refuses outbound coordinates when shareStatus is off or frozen lacks anchor', () => {
+    const offRes = resolvePublishableLocation(real, {
+      ...DEFAULT_PRIVACY_SETTINGS,
+      shareStatus: 'off',
+    });
+    expect(offRes.canPublishCoord).toBe(false);
+    expect(offRes.coord).toBeNull();
+
+    const unanchoredFrozen = resolvePublishableLocation(real, {
+      ...DEFAULT_PRIVACY_SETTINGS,
+      shareStatus: 'frozen',
+      globalMode: 'frozen',
+      frozenCoord: null,
+    });
+    expect(unanchoredFrozen.canPublishCoord).toBe(false);
+    expect(unanchoredFrozen.coord).toBeNull();
   });
 });
 
@@ -214,6 +248,8 @@ describe('buildPublishableLocation privacy enforcement', () => {
     gpsStatus: 'real',
     accuracyMeters: 10,
     lastUpdatedMs: 1_700_000_000_000,
+    capturedAtMs: 1_700_000_000_000,
+    locationSource: 'gps',
     placeName: '家',
     placeEmoji: '🏠',
     stayStartMs: 1_699_999_000_000,
@@ -221,17 +257,23 @@ describe('buildPublishableLocation privacy enforcement', () => {
     statusBubbleExpiresAt: 1_700_001_000_000,
   };
 
+  const activePrecisePrivacy = {
+    ...DEFAULT_PRIVACY_SETTINGS,
+    shareStatus: 'precise' as const,
+  };
+
   it('preserves null battery and matched saved place in precise mode', () => {
     const snap = buildPublishableLocation(
       'love520',
       { ...user, battery: null },
-      DEFAULT_PRIVACY_SETTINGS,
+      activePrecisePrivacy,
       1_700_000_000_500,
     );
     expect(snap.battery).toBeNull();
     expect(snap.placeName).toBe('家');
     expect(snap.placeEmoji).toBe('🏠');
     expect(snap.stayStartMs).toBe(1_699_999_000_000);
+    expect(snap.capturedAtMs).toBe(1_700_000_000_000);
   });
 
   it('strips exact speed and offsets coord in blurred mode before publishing', () => {
@@ -240,6 +282,7 @@ describe('buildPublishableLocation privacy enforcement', () => {
       user,
       {
         ...DEFAULT_PRIVACY_SETTINGS,
+        shareStatus: 'blurred',
         globalMode: 'blurred',
         blurRadiusMeters: 1000,
       },
@@ -248,9 +291,11 @@ describe('buildPublishableLocation privacy enforcement', () => {
     expect(snap.privacyMode).toBe('blurred');
     expect(snap.blurRadiusMeters).toBe(1000);
     expect(snap.speedKmh).toBe(0);
+    expect(snap.coord).not.toBeNull();
     expect(snap.coord).not.toEqual(user.coord);
-    expect(distanceMeters(user.coord, snap.coord)).toBeLessThan(600);
+    expect(distanceMeters(user.coord, snap.coord!)).toBeLessThan(600);
     expect(snap.statusBubble).toBe('想你了 💕');
+    expect(snap.placeName).toBe('附近区域');
   });
 
   it('locks coord to frozen point and zeroes speed in frozen mode', () => {
@@ -260,6 +305,7 @@ describe('buildPublishableLocation privacy enforcement', () => {
       user,
       {
         ...DEFAULT_PRIVACY_SETTINGS,
+        shareStatus: 'frozen',
         globalMode: 'frozen',
         frozenCoord,
       },
@@ -268,6 +314,29 @@ describe('buildPublishableLocation privacy enforcement', () => {
     expect(snap.privacyMode).toBe('frozen');
     expect(snap.coord).toEqual(frozenCoord);
     expect(snap.speedKmh).toBe(0);
+  });
+
+  it('blocks demo coordinates and keeps capturedAtMs unchanged on heartbeats', () => {
+    const demoSnap = buildPublishableLocation(
+      'love520',
+      { ...user, locationSource: 'demo', capturedAtMs: null },
+      activePrecisePrivacy,
+      1_700_000_000_500,
+    );
+    expect(demoSnap.coord).toBeNull();
+    expect(demoSnap.shareStatus).toBe('off');
+    expect(demoSnap.capturedAtMs).toBeNull();
+
+    const realSnap = buildPublishableLocation(
+      'love520',
+      user,
+      activePrecisePrivacy,
+      1_700_000_000_500,
+    );
+    const hb = buildPresenceHeartbeat(realSnap, 1_700_003_600_500);
+    expect(hb.capturedAtMs).toBe(1_700_000_000_000);
+    expect(hb.presenceAtMs).toBe(1_700_003_600_500);
+    expect(hb.sentAtMs).toBe(1_700_003_600_500);
   });
 });
 
@@ -1377,6 +1446,8 @@ describe('33-landmark global 3D asset registry (99 LOD meshes)', () => {
         gpsStatus: 'real',
         accuracyMeters: 8,
         lastUpdatedMs: 1000,
+        capturedAtMs: 1000,
+        locationSource: 'gps',
         placeName: '',
         placeEmoji: '',
         stayStartMs: 1000,
@@ -1384,9 +1455,114 @@ describe('33-landmark global 3D asset registry (99 LOD meshes)', () => {
         statusBubbleExpiresAt: 0,
         motionSkinV4: 'petal',
       },
-      DEFAULT_PRIVACY_SETTINGS,
+      { ...DEFAULT_PRIVACY_SETTINGS, shareStatus: 'precise' },
       2000,
     );
     expect(snap.motionSkinV4).toBe('petal');
+  });
+});
+
+describe('Stage 1 trust core: photo/weather privacy, room isolation, tombstones & honest status', () => {
+  it('defaults photo location to city-level and enforces privacy modes', () => {
+    const exact = { lat: 22.543123, lng: 114.05789 };
+    const cityCenter = { lat: 22.54, lng: 114.05 };
+    const defaultHidden = sanitizePhotoLocation(
+      exact,
+      '某咖啡店',
+      cityCenter,
+      '深圳',
+      { ...DEFAULT_PRIVACY_SETTINGS, shareStatus: 'precise' },
+      false,
+    );
+    expect(defaultHidden.isCoarse).toBe(true);
+    expect(defaultHidden.coord).toEqual(cityCenter);
+
+    const offMode = sanitizePhotoLocation(
+      exact,
+      '某咖啡店',
+      cityCenter,
+      '深圳',
+      { ...DEFAULT_PRIVACY_SETTINGS, shareStatus: 'off' },
+      true,
+    );
+    expect(offMode.isCoarse).toBe(true);
+    expect(offMode.coord).toEqual(cityCenter);
+
+    const preciseOptIn = sanitizePhotoLocation(
+      exact,
+      '某咖啡店',
+      cityCenter,
+      '深圳',
+      { ...DEFAULT_PRIVACY_SETTINGS, shareStatus: 'precise' },
+      true,
+    );
+    expect(preciseOptIn.isCoarse).toBe(false);
+    expect(preciseOptIn.coord).toEqual(exact);
+  });
+
+  it('rounds weather query coordinates to 1 decimal (~11 km city grid)', () => {
+    expect(coarsenWeatherCoord({ lat: 22.543123, lng: 114.05789 })).toEqual({
+      lat: 22.5,
+      lng: 114.1,
+    });
+  });
+
+  it('namespaces room storage strictly by transport, userId, and roomCode', () => {
+    const demoScope = computeRoomStorageScope(DEFAULT_SYNC_CONFIG, 'u1');
+    const roomAScope = computeRoomStorageScope(
+      { enabled: true, transport: 'supabase', roomCode: 'roomA' },
+      'u1',
+    );
+    const roomBScope = computeRoomStorageScope(
+      { enabled: true, transport: 'supabase', roomCode: 'roomB' },
+      'u1',
+    );
+    expect(demoScope).toBe('demo');
+    expect(roomAScope).not.toBe(roomBScope);
+    expect(roomStorageKey(roomAScope, 'chatMessages')).not.toBe(
+      roomStorageKey(roomBScope, 'chatMessages'),
+    );
+  });
+
+  it('keeps deleted countdowns deleted after out-of-order room state merges', () => {
+    const local = {
+      anniversaryDate: null,
+      countdowns: [],
+      bumpMemories: [],
+      hangoutHistory: [],
+      visitedCities: [],
+      deletedCountdownIds: { c_del: 5000 },
+      version: 3,
+      updatedAtMs: 5000,
+    };
+    const staleRemote = {
+      anniversaryDate: null,
+      countdowns: [{ id: 'c_del', title: '已删倒数日', date: '2027-01-01', emoji: '🎉' }],
+      bumpMemories: [],
+      hangoutHistory: [],
+      visitedCities: [],
+      version: 1,
+      updatedAtMs: 1000,
+    };
+    const merged = mergeCoupleRoomState(local, staleRemote);
+    expect(merged.countdowns).toHaveLength(0);
+    expect(merged.deletedCountdownIds?.c_del).toBe(5000);
+    expect(merged.version).toBe(3);
+  });
+
+  it('reports honest connection status instead of claiming connected before handshake', () => {
+    const cfg = {
+      enabled: true,
+      transport: 'supabase' as const,
+      showDemoFriends: false,
+      supabaseUrl: 'https://demo.supabase.co',
+      supabaseAnonKey: 'anon-key',
+      roomCode: 'love520',
+      displayName: '我',
+    };
+    expect(getSyncStatus(cfg).message).not.toContain('已连接');
+    expect(getSyncStatus(cfg, 'connecting').message).toContain('正在连接');
+    expect(getSyncStatus(cfg, 'offline').message).toContain('离线');
+    expect(getSyncStatus(cfg, 'connected').message).toContain('已连接');
   });
 });

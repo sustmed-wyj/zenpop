@@ -8,6 +8,7 @@ import { BumpModal } from './components/BumpModal';
 import { PrivacyModal } from './components/PrivacyModal';
 import { FogStatsSheet } from './components/FogStatsSheet';
 import { SettingsModal } from './components/SettingsModal';
+import { InvitePreviewModal } from './components/InvitePreviewModal';
 import { WardrobeModal } from './components/WardrobeModal';
 import { ProfileModal } from './components/ProfileModal';
 import { BubbleComposer } from './components/BubbleComposer';
@@ -46,6 +47,7 @@ import type {
   BumpMemory,
   ChatMessage,
   CityPreset,
+  ConnectionState,
   CountdownEvent,
   CoupleRoomState,
   CoupleSettings,
@@ -66,6 +68,7 @@ import type {
   PrivacyMode,
   PrivacySettings,
   SavedPlace,
+  ShareStatus,
   SyncConfig,
   TrackPoint,
   UnlockedAchievement,
@@ -77,7 +80,12 @@ import type {
   WishlistPin,
 } from './types';
 import { bearingDegrees, computeMidpoint, distanceMeters, formatDistance } from './utils/coordTransform';
-import { DEFAULT_PRIVACY_SETTINGS, getEffectivePrivacyMode } from './utils/privacy';
+import {
+  DEFAULT_PRIVACY_SETTINGS,
+  getEffectiveShareStatus,
+  sanitizePhotoLocation,
+} from './utils/privacy';
+import { computeRoomStorageScope, roomStorageKey } from './utils/roomStorage';
 import { DEFAULT_PLACE_RADIUS_M, matchSavedPlace, updateStayTracker } from './utils/places';
 import {
   appendTrackPoint,
@@ -104,7 +112,7 @@ import {
   unlockAchievementIfNew,
 } from './utils/achievements';
 import { playBump, playFreeze, playHeartbeat, playPing, playPop, setSoundMuted } from './utils/sound';
-import { decodeInviteCode } from './utils/invite';
+import { decodeInviteCode, type InvitePayload } from './utils/invite';
 import { addVisitedPoint, computeFogStats, seedStarterFog } from './services/fogOfWar';
 import {
   buildExploreLoop,
@@ -132,6 +140,7 @@ import {
   buildPublishableLocation,
   DEFAULT_SYNC_CONFIG,
   getOrCreateUserId,
+  type LocationSnapshot,
   RealtimeSyncClient,
 } from './services/syncService';
 
@@ -225,6 +234,8 @@ export function App() {
     gpsStatus: 'sim',
     accuracyMeters: 15,
     lastUpdatedMs: Date.now(),
+    capturedAtMs: null,
+    locationSource: 'demo',
     placeName: '',
     placeEmoji: '',
     stayStartMs: Date.now(),
@@ -300,6 +311,11 @@ export function App() {
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateStatusText, setUpdateStatusText] = useState<string | null>(null);
   const [countdowns, setCountdowns] = useState<CountdownEvent[]>([]);
+  const [deletedCountdownIds, setDeletedCountdownIds] = useState<Record<string, number>>({});
+  const [deletedBumpIds, setDeletedBumpIds] = useState<Record<string, number>>({});
+  const [roomStateVersion, setRoomStateVersion] = useState(1);
+  const [pendingInvite, setPendingInvite] = useState<InvitePayload | null>(null);
+  const [connectionState, setConnectionState] = useState<ConnectionState>('idle');
   const [autoDayNightMap, setAutoDayNightMap] = useState(false);
   const [friendTrails, setFriendTrails] = useState<Record<string, TrailPoint[]>>({});
   const [showLandmarks, setShowLandmarks] = useState(true);
@@ -332,8 +348,14 @@ export function App() {
     bumpMemories: [],
     hangoutHistory: [],
     visitedCities: [],
+    deletedCountdownIds: {},
+    deletedBumpIds: {},
+    version: 1,
     updatedAtMs: 0,
   });
+  const lastPublishedSnapshotRef = useRef<LocationSnapshot | null>(null);
+  const activeRoomScopeRef = useRef<string>('demo');
+  const hydratedScopeRef = useRef<string | null>(null);
 
   const [playbackActive, setPlaybackActive] = useState(false);
   const [playbackIndex, setPlaybackIndex] = useState(0);
@@ -470,6 +492,7 @@ export function App() {
       latestPrivacyRef.current,
       Date.now(),
     );
+    lastPublishedSnapshotRef.current = snap;
     client.publishLocation(snap, persistToDb).catch(() => undefined);
   }, []);
 
@@ -627,12 +650,19 @@ export function App() {
         }
       }
       if (savedStyle && MAP_STYLES.includes(savedStyle)) setMapStyle(savedStyle);
-      if (savedPrivacy) setPrivacy(savedPrivacy);
+      if (savedPrivacy) {
+        setPrivacy({
+          ...DEFAULT_PRIVACY_SETTINGS,
+          ...savedPrivacy,
+          // Always restore conservatively with sharing off until user confirms active sharing
+          shareStatus: savedPrivacy.shareStatus ?? 'off',
+        });
+      }
       if (savedFog && Object.keys(savedFog).length > 0) setFogCells(savedFog);
       if (savedBgMode) setBgMode(savedBgMode);
       if (savedBgEnabled) setBgEnabled(savedBgEnabled);
 
-      let nextSync: SyncConfig = savedSync
+      const nextSync: SyncConfig = savedSync
         ? {
             ...DEFAULT_SYNC_CONFIG,
             ...savedSync,
@@ -641,72 +671,30 @@ export function App() {
           }
         : DEFAULT_SYNC_CONFIG;
 
-      // Auto-join via ?invite=... link!
+      // Never auto-connect on ?invite=... — always show explicit preview & consent modal first!
       const invite =
         typeof window !== 'undefined' && window.location.search.includes('invite=')
           ? decodeInviteCode(window.location.href)
           : null;
 
       const existingTabProfile = loadTabProfile();
+      const chosenProfile =
+        nextSync.transport === 'local-room' && existingTabProfile
+          ? existingTabProfile
+          : savedProfile;
+      if (chosenProfile) {
+        setUser((u) => ({
+          ...u,
+          name: chosenProfile.name || u.name,
+          emoji: chosenProfile.emoji || u.emoji,
+          avatarUrl: chosenProfile.avatarUrl ?? null,
+          colorFrom: chosenProfile.colorFrom || u.colorFrom,
+          colorTo: chosenProfile.colorTo || u.colorTo,
+        }));
+      }
 
       if (invite) {
-        nextSync = {
-          ...nextSync,
-          enabled: true,
-          transport: invite.transport,
-          roomCode: invite.roomCode,
-          supabaseUrl: invite.supabaseUrl ?? nextSync.supabaseUrl,
-          supabaseAnonKey: invite.supabaseAnonKey ?? nextSync.supabaseAnonKey,
-          showDemoFriends: false,
-        };
-        // Clean invite param from URL bar nicely
-        try {
-          const cleanUrl = `${window.location.origin}${window.location.pathname}`;
-          window.history.replaceState({}, '', cleanUrl);
-        } catch {
-          // Ignore history error
-        }
-        // Keep the joined local-room tab cleanly isolated in sessionStorage so it never clashes with Tab 1
-        if (invite.transport === 'local-room') {
-          const partnerProfile: UserProfile = existingTabProfile ?? {
-            id: getOrCreateUserId('local-room'),
-            name: '宝贝',
-            emoji: '🥰',
-            avatarUrl: null,
-            colorFrom: '#ec4899',
-            colorTo: '#f59e0b',
-          };
-          saveTabProfile(partnerProfile);
-          setUser((u) => ({
-            ...u,
-            id: getOrCreateUserId('local-room'),
-            name: partnerProfile.name,
-            emoji: partnerProfile.emoji,
-            avatarUrl: partnerProfile.avatarUrl ?? null,
-            colorFrom: partnerProfile.colorFrom,
-            colorTo: partnerProfile.colorTo,
-            coord: {
-              lat: u.coord.lat + 0.0018,
-              lng: u.coord.lng + 0.0022,
-            },
-          }));
-        }
-        showToast(`已通过邀请链接加入房间「${invite.roomCode}」💕`);
-      } else {
-        const chosenProfile =
-          nextSync.transport === 'local-room' && existingTabProfile
-            ? existingTabProfile
-            : savedProfile;
-        if (chosenProfile) {
-          setUser((u) => ({
-            ...u,
-            name: chosenProfile.name || u.name,
-            emoji: chosenProfile.emoji || u.emoji,
-            avatarUrl: chosenProfile.avatarUrl ?? null,
-            colorFrom: chosenProfile.colorFrom || u.colorFrom,
-            colorTo: chosenProfile.colorTo || u.colorTo,
-          }));
-        }
+        setPendingInvite(invite);
       }
 
       setSyncConfig(nextSync);
@@ -749,29 +737,109 @@ export function App() {
     saveJson(STORAGE_KEYS.savedPlaces, savedPlaces);
   }, [savedPlaces]);
 
+  const roomScope = useMemo(
+    () => computeRoomStorageScope(syncConfig, user.id),
+    [syncConfig.enabled, syncConfig.transport, syncConfig.roomCode, user.id],
+  );
+  activeRoomScopeRef.current = roomScope;
+
+  // Room-scoped storage isolation: atomically reset ephemeral state & load scoped cache on room switch
   useEffect(() => {
-    saveJson(STORAGE_KEYS.chatMessages, chatMessages.slice(-60));
-  }, [chatMessages]);
+    if (!roomStateHydratedRef.current) return;
+    let alive = true;
+    hydratedScopeRef.current = null;
+    suppressRoomPublishRef.current = true;
+
+    // Atomic teardown of transient peer/selection state when changing rooms
+    setRealFriends([]);
+    prevRealFriendsRef.current = [];
+    setSelectedFriendId(null);
+    setMidpointTarget(null);
+    setActiveHangout(null);
+    setPeekBanner(null);
+    setFriendWeatherMap({});
+    setFriendTrails({});
+
+    (async () => {
+      const [
+        scChats,
+        scStats,
+        scMemories,
+        scPhotos,
+        scCouple,
+        scWishlist,
+        scCities,
+        scHangouts,
+        scCountdowns,
+        scDelCd,
+        scDelBm,
+      ] = await Promise.all([
+        loadJson<ChatMessage[]>(roomStorageKey(roomScope, 'chatMessages'), []),
+        loadJson<DailyInteractionStats | null>(roomStorageKey(roomScope, 'dailyStats'), null),
+        loadJson<BumpMemory[]>(roomStorageKey(roomScope, 'bumpMemories'), []),
+        loadJson<PhotoMoment[]>(roomStorageKey(roomScope, 'photoMoments'), []),
+        loadJson<CoupleSettings>(roomStorageKey(roomScope, 'coupleSettings'), { anniversaryDate: null }),
+        loadJson<WishlistPin[]>(roomStorageKey(roomScope, 'wishlistPins'), []),
+        loadJson<VisitedCityRecord[]>(roomStorageKey(roomScope, 'visitedCities'), []),
+        loadJson<HangoutSession[]>(roomStorageKey(roomScope, 'hangoutHistory'), []),
+        loadJson<CountdownEvent[]>(roomStorageKey(roomScope, 'countdowns'), []),
+        loadJson<Record<string, number>>(roomStorageKey(roomScope, 'deletedCountdownIds'), {}),
+        loadJson<Record<string, number>>(roomStorageKey(roomScope, 'deletedBumpIds'), {}),
+      ]);
+      if (!alive) return;
+
+      // Never auto-upload legacy global caches into a joined cloud room
+      setChatMessages(Array.isArray(scChats) ? scChats : []);
+      setDailyStats(scStats && scStats.date === getTodayDateKey() ? scStats : createEmptyDailyStats());
+      setBumpMemories(Array.isArray(scMemories) ? scMemories : []);
+      setPhotoMoments(Array.isArray(scPhotos) ? scPhotos : []);
+      setCoupleSettings(scCouple ?? { anniversaryDate: null });
+      setWishlistPins(Array.isArray(scWishlist) ? scWishlist : []);
+      setVisitedCities(Array.isArray(scCities) ? scCities : []);
+      setHangoutHistory(Array.isArray(scHangouts) ? scHangouts : []);
+      setCountdowns(Array.isArray(scCountdowns) ? scCountdowns : []);
+      setDeletedCountdownIds(scDelCd ?? {});
+      setDeletedBumpIds(scDelBm ?? {});
+
+      hydratedScopeRef.current = roomScope;
+      window.setTimeout(() => {
+        suppressRoomPublishRef.current = false;
+      }, 300);
+    })();
+
+    return () => {
+      alive = false;
+    };
+  }, [roomScope]);
 
   useEffect(() => {
-    saveJson(STORAGE_KEYS.dailyStats, dailyStats);
-  }, [dailyStats]);
+    if (hydratedScopeRef.current !== roomScope) return;
+    saveJson(roomStorageKey(roomScope, 'chatMessages'), chatMessages.slice(-60));
+  }, [chatMessages, roomScope]);
+
+  useEffect(() => {
+    if (hydratedScopeRef.current !== roomScope) return;
+    saveJson(roomStorageKey(roomScope, 'dailyStats'), dailyStats);
+  }, [dailyStats, roomScope]);
 
   useEffect(() => {
     saveJson(STORAGE_KEYS.todayTrack, { date: getTodayDateKey(), points: todayTrack });
   }, [todayTrack]);
 
   useEffect(() => {
-    saveJson(STORAGE_KEYS.bumpMemories, bumpMemories.slice(0, 40));
-  }, [bumpMemories]);
+    if (hydratedScopeRef.current !== roomScope) return;
+    saveJson(roomStorageKey(roomScope, 'bumpMemories'), bumpMemories.slice(0, 40));
+  }, [bumpMemories, roomScope]);
 
   useEffect(() => {
-    saveJson(STORAGE_KEYS.photoMoments, photoMoments.slice(0, 20));
-  }, [photoMoments]);
+    if (hydratedScopeRef.current !== roomScope) return;
+    saveJson(roomStorageKey(roomScope, 'photoMoments'), photoMoments.slice(0, 20));
+  }, [photoMoments, roomScope]);
 
   useEffect(() => {
-    saveJson(STORAGE_KEYS.coupleSettings, coupleSettings);
-  }, [coupleSettings]);
+    if (hydratedScopeRef.current !== roomScope) return;
+    saveJson(roomStorageKey(roomScope, 'coupleSettings'), coupleSettings);
+  }, [coupleSettings, roomScope]);
 
   useEffect(() => {
     saveJson(STORAGE_KEYS.moodSticker, user.moodSticker ?? null);
@@ -794,22 +862,36 @@ export function App() {
   }, [geofenceAlertsEnabled]);
 
   useEffect(() => {
-    saveJson(STORAGE_KEYS.wishlistPins, wishlistPins);
-  }, [wishlistPins]);
+    if (hydratedScopeRef.current !== roomScope) return;
+    saveJson(roomStorageKey(roomScope, 'wishlistPins'), wishlistPins);
+  }, [wishlistPins, roomScope]);
 
   useEffect(() => {
+    if (hydratedScopeRef.current !== roomScope) return;
     if (visitedCities.length > 0) {
-      saveJson(STORAGE_KEYS.visitedCities, visitedCities);
+      saveJson(roomStorageKey(roomScope, 'visitedCities'), visitedCities);
     }
-  }, [visitedCities]);
+  }, [visitedCities, roomScope]);
 
   useEffect(() => {
-    saveJson(STORAGE_KEYS.hangoutHistory, hangoutHistory.slice(0, 40));
-  }, [hangoutHistory]);
+    if (hydratedScopeRef.current !== roomScope) return;
+    saveJson(roomStorageKey(roomScope, 'hangoutHistory'), hangoutHistory.slice(0, 40));
+  }, [hangoutHistory, roomScope]);
 
   useEffect(() => {
-    saveJson(STORAGE_KEYS.countdowns, countdowns);
-  }, [countdowns]);
+    if (hydratedScopeRef.current !== roomScope) return;
+    saveJson(roomStorageKey(roomScope, 'countdowns'), countdowns);
+  }, [countdowns, roomScope]);
+
+  useEffect(() => {
+    if (hydratedScopeRef.current !== roomScope) return;
+    saveJson(roomStorageKey(roomScope, 'deletedCountdownIds'), deletedCountdownIds);
+  }, [deletedCountdownIds, roomScope]);
+
+  useEffect(() => {
+    if (hydratedScopeRef.current !== roomScope) return;
+    saveJson(roomStorageKey(roomScope, 'deletedBumpIds'), deletedBumpIds);
+  }, [deletedBumpIds, roomScope]);
 
   useEffect(() => {
     saveJson(STORAGE_KEYS.autoDayNightMap, autoDayNightMap);
@@ -873,19 +955,22 @@ export function App() {
     setFriendTrails((prev) => updateFriendTrails(prev, friends));
   }, [friends]);
 
-  // Keep latest room state snapshot updated for safe merging
+  // Keep latest room state snapshot updated for safe merging (with tombstones)
   latestRoomStateRef.current = {
     anniversaryDate: coupleSettings.anniversaryDate,
     countdowns,
     bumpMemories,
     hangoutHistory,
     visitedCities,
+    deletedCountdownIds,
+    deletedBumpIds,
+    version: roomStateVersion,
     updatedAtMs: Date.now(),
   };
 
-  // Debounced sync of shared couple room state (anniversary, countdowns, memories, cities)
+  // Debounced sync of shared couple room state (anniversary, countdowns, tombstones, memories, cities)
   useEffect(() => {
-    if (!roomStateHydratedRef.current) return;
+    if (!roomStateHydratedRef.current || hydratedScopeRef.current !== roomScope) return;
     if (!syncConfig.enabled || syncConfig.transport === 'off' || !syncConfig.roomCode.trim()) return;
     if (suppressRoomPublishRef.current) return;
     const t = window.setTimeout(() => {
@@ -895,9 +980,13 @@ export function App() {
   }, [
     coupleSettings.anniversaryDate,
     countdowns,
+    deletedCountdownIds,
+    deletedBumpIds,
+    roomStateVersion,
     bumpMemories,
     hangoutHistory,
     visitedCities,
+    roomScope,
     syncConfig.enabled,
     syncConfig.transport,
     syncConfig.roomCode,
@@ -936,9 +1025,14 @@ export function App() {
     });
   }, [realFriends]);
 
-  // Hangout Mode flame detection (80m enter / 120m exit hysteresis)
+    // Hangout Mode flame detection (80m enter / 120m exit hysteresis)
   useEffect(() => {
-    const candidate = findHangoutCandidate(user.coord, friends, activeHangout?.friendId ?? null);
+    // Isolate demo friends from real room hangout history
+    const eligible =
+      syncConfig.enabled && syncConfig.transport !== 'off'
+        ? realFriends.filter((f) => f.shareStatus !== 'off' && f.capturedAtMs != null)
+        : friends;
+    const candidate = findHangoutCandidate(user.coord, eligible, activeHangout?.friendId ?? null);
     if (candidate) {
       setActiveHangout((cur) => {
         if (cur && cur.friendId === candidate.friend.id) {
@@ -992,11 +1086,20 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [myLatBucket, myLngBucket]);
 
-  // Fetch live weather when selecting a friend
+  // Fetch live weather when selecting a friend (only when sharing is active & precise, rounded to 1 decimal in service)
   useEffect(() => {
-    if (!selectedFriendId) return;
+    if (!selectedFriendId || !weatherFxEnabled) return;
     const f = friends.find((x) => x.id === selectedFriendId);
     if (!f) return;
+    if (
+      f.isRealFriend &&
+      (f.shareStatus === 'off' ||
+        f.capturedAtMs == null ||
+        f.privacyMode === 'blurred' ||
+        f.privacyMode === 'frozen')
+    ) {
+      return;
+    }
     let alive = true;
     fetchLiveWeather(f.coord).then((w) => {
       if (alive && w) {
@@ -1007,7 +1110,7 @@ export function App() {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedFriendId]);
+  }, [selectedFriendId, weatherFxEnabled]);
 
   // Record today's track points as user moves (skip coarse indoor GPS fixes)
   useEffect(() => {
@@ -1103,6 +1206,7 @@ export function App() {
       syncClientRef.current?.disconnect();
       syncClientRef.current = null;
       setRealFriends([]);
+      setConnectionState('idle');
       return;
     }
 
@@ -1178,6 +1282,9 @@ export function App() {
         suppressRoomPublishRef.current = true;
         setCoupleSettings({ anniversaryDate: merged.anniversaryDate });
         setCountdowns(merged.countdowns);
+        setDeletedCountdownIds(merged.deletedCountdownIds ?? {});
+        setDeletedBumpIds(merged.deletedBumpIds ?? {});
+        setRoomStateVersion(merged.version ?? 1);
         setBumpMemories(merged.bumpMemories);
         setHangoutHistory(merged.hangoutHistory);
         setVisitedCities(merged.visitedCities);
@@ -1315,8 +1422,9 @@ export function App() {
       onRequestSelfBroadcast: () => {
         publishSelfNow(true);
       },
-      onStatusChange: (connected, detail) => {
-        if (connected && detail) {
+      onConnectionStateChange: (state, detail) => {
+        setConnectionState(state);
+        if (detail && (state === 'connected' || state === 'error' || state === 'offline')) {
           showToast(detail);
         }
       },
@@ -1325,10 +1433,17 @@ export function App() {
     syncClientRef.current = client;
     client.connect();
 
-    // Immediately broadcast our snapshot once connected
+    // Immediately broadcast current safe snapshot once connected
     const initTimer = window.setTimeout(() => publishSelfNow(true), 250);
-    // Periodic heartbeat so partner always sees fresh online status
-    const heartbeat = window.setInterval(() => publishSelfNow(true), 12_000);
+    // Periodic presence-only heartbeat (NEVER refreshes capturedAtMs!)
+    const heartbeat = window.setInterval(() => {
+      const snap = lastPublishedSnapshotRef.current;
+      if (snap) {
+        syncClientRef.current?.publishPresenceHeartbeat(snap).catch(() => undefined);
+      } else {
+        publishSelfNow(false);
+      }
+    }, 12_000);
 
     return () => {
       window.clearTimeout(initTimer);
@@ -1477,6 +1592,8 @@ export function App() {
         accuracyMeters: loc.accuracyMeters,
         isRealGps: true,
         gpsStatus: 'real',
+        capturedAtMs: loc.timestampMs,
+        locationSource: 'gps',
         lastUpdatedMs: loc.timestampMs,
       }));
       setFogCells((prev) => addVisitedPoint(prev, coord, loc.timestampMs).cells);
@@ -1509,6 +1626,8 @@ export function App() {
           accuracyMeters: reading.accuracyMeters,
           isRealGps: true,
           gpsStatus: 'real',
+          capturedAtMs: reading.timestampMs,
+          locationSource: 'gps',
           lastUpdatedMs: reading.timestampMs,
         }));
         setFogCells((prev) => addVisitedPoint(prev, reading.coord).cells);
@@ -1544,6 +1663,8 @@ export function App() {
           accuracyMeters: reading.accuracyMeters,
           isRealGps: true,
           gpsStatus: 'real',
+          capturedAtMs: reading.timestampMs,
+          locationSource: 'gps',
           lastUpdatedMs: reading.timestampMs,
         }));
         setFogCells((prev) => addVisitedPoint(prev, reading.coord).cells);
@@ -1627,20 +1748,22 @@ export function App() {
         setBumpEvent({ friend: f, distanceMeters: dist, timestampMs: now });
         setDailyStats((prev) => recordDailyInteraction(prev, 'bump'));
         triggerAchievement('first_bump');
-        setBumpMemories((prev) => [
-          {
-            id: `bm_${now.toString(36)}`,
-            friendId: f.id,
-            friendName: f.name,
-            friendEmoji: f.emoji,
-            friendAvatarUrl: f.avatarUrl ?? null,
-            coord: user.coord,
-            placeName: user.placeName || city.name,
-            distanceMeters: dist,
-            timestampMs: now,
-          },
-          ...prev,
-        ].slice(0, 40));
+        if (f.isRealFriend || !syncConfig.enabled || syncConfig.transport === 'off') {
+          setBumpMemories((prev) => [
+            {
+              id: `bm_${now.toString(36)}`,
+              friendId: f.id,
+              friendName: f.name,
+              friendEmoji: f.emoji,
+              friendAvatarUrl: f.avatarUrl ?? null,
+              coord: user.coord,
+              placeName: user.placeName || city.name,
+              distanceMeters: dist,
+              timestampMs: now,
+            },
+            ...prev,
+          ].slice(0, 40));
+        }
         playBump();
         triggerHaptic('success');
         if (f.isRealFriend && syncClientRef.current) {
@@ -1672,28 +1795,40 @@ export function App() {
       setShowBubbleComposer(false);
       const target = friends.find((f) => f.id === friendId);
       if (target) {
-        flyTo(target.coord, Math.max(14.8, city.zoom));
+        if (!target.isRealFriend || (target.shareStatus !== 'off' && target.capturedAtMs != null)) {
+          flyTo(target.coord, Math.max(14.8, city.zoom));
+        }
         setDemoFriends((prev) =>
           prev.map((f) => (f.id === friendId ? { ...f, unreadCount: 0 } : f)),
         );
-        if (target.isRealFriend && syncClientRef.current) {
-          const now = Date.now();
-          const lastPeek = lastPeekSentRef.current[target.id] ?? 0;
-          if (now - lastPeek > 15_000) {
-            lastPeekSentRef.current[target.id] = now;
-            syncClientRef.current.sendReaction(target.id, {
-              fromUserId: user.id,
-              fromName: user.name,
-              emoji: '👀',
-              combo: 1,
-              kind: 'peek',
-              timestampMs: now,
-            });
-          }
-        }
       }
     },
-    [friends, flyTo, city.zoom, user.id, user.name],
+    [friends, flyTo, city.zoom],
+  );
+
+  const handlePeekFriend = useCallback(
+    (target: Friend) => {
+      const now = Date.now();
+      const lastPeek = lastPeekSentRef.current[target.id] ?? 0;
+      if (now - lastPeek < 8_000) {
+        showToast('刚刚已经打过招呼啦，稍等几秒再戳哦');
+        return;
+      }
+      lastPeekSentRef.current[target.id] = now;
+      playPop(4);
+      if (target.isRealFriend && syncClientRef.current) {
+        syncClientRef.current.sendReaction(target.id, {
+          fromUserId: user.id,
+          fromName: user.name,
+          emoji: '👀',
+          combo: 1,
+          kind: 'peek',
+          timestampMs: now,
+        });
+      }
+      showToast(`已向 ${target.name} 打招呼 👀`);
+    },
+    [user.id, user.name, showToast],
   );
 
   const handleSendEmoji = useCallback(
@@ -1834,25 +1969,97 @@ export function App() {
     [user.coord, user.id, user.name, spawnEmojiBurst],
   );
 
-  const handleCyclePrivacyForFriend = useCallback(
-    (friendId: string) => {
-      playFreeze();
-      setPrivacy((prev) => {
-        const cur = getEffectivePrivacyMode(prev, friendId);
-        const order: PrivacyMode[] = ['precise', 'blurred', 'frozen'];
-        const next = order[(order.indexOf(cur) + 1) % order.length];
-        return {
-          ...prev,
-          frozenCoord: next === 'frozen' && !prev.frozenCoord ? user.coord : prev.frozenCoord,
-          perFriendOverrides: {
-            ...prev.perFriendOverrides,
-            [friendId]: next,
-          },
+  const handleStopSharing = useCallback(() => {
+    playFreeze();
+    setPrivacy((prev) => ({ ...prev, shareStatus: 'off' }));
+    setUseRealGps(false);
+    setBgEnabled(false);
+    syncClientRef.current?.publishStopSharing(latestUserRef.current).catch(() => undefined);
+    lastPublishedSnapshotRef.current = null;
+    showToast('已立即停止位置共享并关闭后台守护 🙈');
+  }, [showToast]);
+
+  const handleAcceptInvite = useCallback(
+    (invite: InvitePayload) => {
+      setPendingInvite(null);
+      try {
+        const cleanUrl = `${window.location.origin}${window.location.pathname}`;
+        window.history.replaceState({}, '', cleanUrl);
+      } catch {
+        // Ignore history error
+      }
+      // Safe default: ALWAYS pause sharing when joining a room until user explicitly toggles ON
+      setPrivacy((prev) => ({ ...prev, shareStatus: 'off' }));
+      setUseRealGps(false);
+      setBgEnabled(false);
+      if (invite.transport === 'local-room') {
+        const existingTabProfile = loadTabProfile();
+        const partnerProfile: UserProfile = existingTabProfile ?? {
+          id: getOrCreateUserId('local-room'),
+          name: '宝贝',
+          emoji: '🥰',
+          avatarUrl: null,
+          colorFrom: '#ec4899',
+          colorTo: '#f59e0b',
         };
-      });
+        saveTabProfile(partnerProfile);
+        setUser((u) => ({
+          ...u,
+          id: getOrCreateUserId('local-room'),
+          name: partnerProfile.name,
+          emoji: partnerProfile.emoji,
+          avatarUrl: partnerProfile.avatarUrl ?? null,
+          colorFrom: partnerProfile.colorFrom,
+          colorTo: partnerProfile.colorTo,
+          coord: {
+            lat: u.coord.lat + 0.0018,
+            lng: u.coord.lng + 0.0022,
+          },
+          locationSource: 'demo',
+          capturedAtMs: null,
+        }));
+      }
+      setSyncConfig((prev) => ({
+        ...prev,
+        enabled: true,
+        transport: invite.transport,
+        roomCode: invite.roomCode,
+        supabaseUrl: invite.supabaseUrl ?? prev.supabaseUrl,
+        supabaseAnonKey: invite.supabaseAnonKey ?? prev.supabaseAnonKey,
+        showDemoFriends: false,
+      }));
+      showToast(`已加入房间「${invite.roomCode}」（默认已暂停共享）💕`);
     },
-    [user.coord],
+    [showToast],
   );
+
+  const handleDeclineInvite = useCallback(() => {
+    setPendingInvite(null);
+    try {
+      const cleanUrl = `${window.location.origin}${window.location.pathname}`;
+      window.history.replaceState({}, '', cleanUrl);
+    } catch {
+      // Ignore history error
+    }
+    showToast('已取消加入该邀请');
+  }, [showToast]);
+
+  const handleLeaveRoom = useCallback(async () => {
+    await syncClientRef.current?.leaveRoom();
+    syncClientRef.current = null;
+    lastPublishedSnapshotRef.current = null;
+    setPrivacy((prev) => ({ ...prev, shareStatus: 'off' }));
+    setUseRealGps(false);
+    setBgEnabled(false);
+    setSyncConfig((prev) => ({
+      ...prev,
+      enabled: false,
+      transport: 'off',
+      roomCode: '',
+      showDemoFriends: true,
+    }));
+    showToast('已退出房间并停止位置共享');
+  }, [showToast]);
 
   const handleSelectCity = useCallback(
     (nextCity: CityPreset) => {
@@ -1861,7 +2068,14 @@ export function App() {
       setUseRealGps(false);
       setAutoExplore(false);
       walkTargetRef.current = null;
-      setUser((u) => ({ ...u, coord: nextCity.center, speedKmh: 0, gpsStatus: 'sim' }));
+      setUser((u) => ({
+        ...u,
+        coord: nextCity.center,
+        speedKmh: 0,
+        gpsStatus: 'sim',
+        locationSource: 'demo',
+        capturedAtMs: null,
+      }));
       setDemoFriends(createDemoFriends(nextCity.center));
       setFogCells(seedStarterFog(nextCity.center));
       exploreLoopRef.current = buildExploreLoop(nextCity.center);
@@ -2220,7 +2434,7 @@ export function App() {
     }
   }, [showToast]);
 
-  const globalEffectiveMode = getEffectivePrivacyMode(privacy, undefined, nowMs);
+  const globalEffectiveShareStatus: ShareStatus = getEffectiveShareStatus(privacy, nowMs);
 
   const currentProfile: UserProfile = {
     id: user.id,
@@ -2289,6 +2503,7 @@ export function App() {
         senderAvatarUrl: user.avatarUrl,
         text,
         createdAtMs: Date.now(),
+        deliveryStatus: syncConfig.enabled && syncConfig.transport !== 'off' ? 'pending' : 'sent',
       };
       setChatMessages((prev) => [...prev, msg].slice(-80));
       setDailyStats((prev) => recordDailyInteraction(prev, 'sentMsg'));
@@ -2297,10 +2512,57 @@ export function App() {
       // Auto-wake from sleep mode when sending a message
       setUser((u) => (u.moodSticker === 'sleep' ? { ...u, moodSticker: null } : u));
       if (syncClientRef.current) {
-        syncClientRef.current.sendChatMessage(msg).catch(() => undefined);
+        syncClientRef.current
+          .sendChatMessage(msg)
+          .then((res) => {
+            setChatMessages((prev) =>
+              prev.map((m) =>
+                m.id === msg.id ? { ...m, deliveryStatus: res.ok ? 'sent' : 'failed' } : m,
+              ),
+            );
+            if (!res.ok) {
+              showToast(`消息发送失败：${res.error || '请点击重试'}`);
+            }
+          })
+          .catch(() => {
+            setChatMessages((prev) =>
+              prev.map((m) => (m.id === msg.id ? { ...m, deliveryStatus: 'failed' } : m)),
+            );
+          });
       }
     },
-    [syncConfig.roomCode, user, checkNightOwl],
+    [syncConfig.enabled, syncConfig.transport, syncConfig.roomCode, user, checkNightOwl, showToast],
+  );
+
+  const handleRetryChatMessage = useCallback(
+    (msg: ChatMessage) => {
+      setChatMessages((prev) =>
+        prev.map((m) => (m.id === msg.id ? { ...m, deliveryStatus: 'pending' } : m)),
+      );
+      if (!syncClientRef.current) {
+        setChatMessages((prev) =>
+          prev.map((m) => (m.id === msg.id ? { ...m, deliveryStatus: 'failed' } : m)),
+        );
+        showToast('尚未连接到房间，请先检查联机状态');
+        return;
+      }
+      syncClientRef.current
+        .sendChatMessage(msg)
+        .then((res) => {
+          setChatMessages((prev) =>
+            prev.map((m) =>
+              m.id === msg.id ? { ...m, deliveryStatus: res.ok ? 'sent' : 'failed' } : m,
+            ),
+          );
+          if (res.ok) showToast('消息重发成功 ✓');
+        })
+        .catch(() => {
+          setChatMessages((prev) =>
+            prev.map((m) => (m.id === msg.id ? { ...m, deliveryStatus: 'failed' } : m)),
+          );
+        });
+    },
+    [showToast],
   );
 
   const handleSendVoiceMessage = useCallback(
@@ -2330,9 +2592,18 @@ export function App() {
   );
 
   const handlePostPhotoMoment = useCallback(
-    (imageUrl: string, caption: string) => {
+    (imageUrl: string, caption: string, includeLocation: boolean) => {
       const now = Date.now();
-      const placeLabel = user.placeName ? `${user.placeEmoji} ${user.placeName}` : city.name;
+      const rawPlace = user.placeName ? `${user.placeEmoji} ${user.placeName}` : city.name;
+      const safeLoc = sanitizePhotoLocation(
+        user.coord,
+        rawPlace,
+        city.center,
+        city.name,
+        privacy,
+        includeLocation,
+        now,
+      );
       const moment: PhotoMoment = {
         id: `pm_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
         roomCode: syncConfig.roomCode.trim() || 'local',
@@ -2342,8 +2613,8 @@ export function App() {
         authorAvatarUrl: user.avatarUrl,
         imageUrl,
         caption,
-        coord: user.coord,
-        placeName: placeLabel,
+        coord: safeLoc.coord,
+        placeName: safeLoc.placeName,
         likes: 0,
         createdAtMs: now,
       };
@@ -2364,13 +2635,17 @@ export function App() {
       triggerAchievement('first_photo');
       checkNightOwl();
       playBump();
-      showToast('照片已钉在地图上并发送给对方 📷✨');
+      showToast(
+        safeLoc.isCoarse
+          ? '照片已发送（已自动保护精确位置）📷✨'
+          : '照片已钉在地图上并发送给对方 📷✨',
+      );
       if (syncClientRef.current) {
         syncClientRef.current.publishPhotoMoment(moment).catch(() => undefined);
         syncClientRef.current.sendChatMessage(chatMsg).catch(() => undefined);
       }
     },
-    [syncConfig.roomCode, user, city.name, showToast, triggerAchievement, checkNightOwl],
+    [syncConfig.roomCode, user, city.name, city.center, privacy, showToast, triggerAchievement, checkNightOwl],
   );
 
   const handleLikePhoto = useCallback(
@@ -2435,6 +2710,8 @@ export function App() {
   const handleDeleteCountdown = useCallback(
     (id: string) => {
       setCountdowns((prev) => prev.filter((c) => c.id !== id));
+      setDeletedCountdownIds((prev) => ({ ...prev, [id]: Date.now() }));
+      setRoomStateVersion((v) => v + 1);
       showToast('已删除倒数日');
     },
     [showToast],
@@ -2497,7 +2774,8 @@ export function App() {
       <TopHud
         city={city}
         user={user}
-        privacyMode={globalEffectiveMode}
+        shareStatus={globalEffectiveShareStatus}
+        connectionState={connectionState}
         fogEnabled={fogEnabled}
         fogStats={fogStats}
         mapStyle={mapStyle}
@@ -2568,8 +2846,7 @@ export function App() {
         <FriendSheet
           friend={selectedFriend}
           distanceMeters={distanceMeters(user.coord, selectedFriend.coord)}
-          effectivePrivacyForFriend={getEffectivePrivacyMode(privacy, selectedFriend.id, nowMs)}
-          hasCustomOverride={Boolean(privacy.perFriendOverrides[selectedFriend.id])}
+          roomShareStatus={globalEffectiveShareStatus}
           weather={friendWeatherMap[selectedFriend.id] ?? null}
           unreadChatCount={unreadChatCount}
           isMidpointActive={midpointTarget?.friendId === selectedFriend.id}
@@ -2577,6 +2854,7 @@ export function App() {
           onClose={() => setSelectedFriendId(null)}
           onSendEmoji={handleSendEmoji}
           onPoke={handlePoke}
+          onPeek={handlePeekFriend}
           onOpenChat={() => {
             setUnreadChatCount(0);
             setShowChatDrawer(true);
@@ -2584,7 +2862,10 @@ export function App() {
           onBumpTest={handleBumpTest}
           onOpenMidpoint={handleToggleMidpoint}
           onOpenHeartbeat={() => setShowHeartbeatModal(true)}
-          onCyclePrivacyForFriend={handleCyclePrivacyForFriend}
+          onOpenPrivacy={() => {
+            playFreeze();
+            setShowPrivacyModal(true);
+          }}
         />
       )}
 
@@ -2653,6 +2934,7 @@ export function App() {
         }}
         onOpenHeartbeat={() => setShowHeartbeatModal(true)}
         onOpenTimeline={() => setShowTimelineModal(true)}
+        onOpenInvite={() => setShowSettingsModal(true)}
         onToggleSimWalk={() => {
           setIsSimWalk((prev) => {
             const next = !prev;
@@ -2690,12 +2972,27 @@ export function App() {
         open={showPrivacyModal}
         settings={privacy}
         userCoord={user.coord}
-        friends={friends}
         onClose={() => setShowPrivacyModal(false)}
         onChange={(next) => {
           playFreeze();
           setPrivacy(next);
         }}
+        onStopSharing={handleStopSharing}
+      />
+
+      <InvitePreviewModal
+        invite={pendingInvite}
+        trustedSupabaseHost={(() => {
+          try {
+            return syncConfig.supabaseUrl.trim()
+              ? new URL(syncConfig.supabaseUrl.trim()).hostname
+              : '';
+          } catch {
+            return '';
+          }
+        })()}
+        onAccept={handleAcceptInvite}
+        onDecline={handleDeclineInvite}
       />
 
       <SettingsModal
@@ -2707,6 +3004,7 @@ export function App() {
         useRealGps={useRealGps}
         gpsStatus={user.gpsStatus}
         syncConfig={syncConfig}
+        connectionState={connectionState}
         bgStatus={bgStatus}
         bgEnabled={bgEnabled}
         bgMode={bgMode}
@@ -2714,6 +3012,14 @@ export function App() {
         onSelectCity={handleSelectCity}
         onToggleRealGps={setUseRealGps}
         onUpdateSyncConfig={setSyncConfig}
+        onPreviewInvite={(inv) => {
+          setShowSettingsModal(false);
+          setPendingInvite(inv);
+        }}
+        onLeaveRoom={() => {
+          handleLeaveRoom().catch(() => undefined);
+          setShowSettingsModal(false);
+        }}
         onToggleBgKeepAlive={setBgEnabled}
         onChangeBgMode={setBgMode}
         onFlyToLandmark={(lm) => {
@@ -2894,6 +3200,7 @@ export function App() {
         dailyStats={dailyStats}
         onClose={() => setShowChatDrawer(false)}
         onSendMessage={handleSendChatMessage}
+        onRetryMessage={handleRetryChatMessage}
         onSendVoice={handleSendVoiceMessage}
         onOpenPhotoMoment={() => setShowPhotoModal(true)}
         onPreviewPhoto={(url) => {
@@ -2905,6 +3212,7 @@ export function App() {
       <PhotoMomentModal
         open={showPhotoModal}
         placeLabel={user.placeName ? `${user.placeEmoji} ${user.placeName}` : city.name}
+        cityName={city.name}
         onClose={() => setShowPhotoModal(false)}
         onPost={handlePostPhotoMoment}
       />

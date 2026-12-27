@@ -268,9 +268,17 @@ function makeFriendMarkerDom(friend: Friend, isSelected: boolean): HTMLDivElemen
 function updateFriendMarkerDom(root: HTMLDivElement, friend: Friend, isSelected: boolean): void {
   const bubble = root.querySelector('.zen-avatar-bubble') as HTMLDivElement | null;
   if (bubble) {
+    const isStale =
+      Boolean(friend.isRealFriend) &&
+      friend.capturedAtMs != null &&
+      Date.now() - friend.capturedAtMs > 15 * 60_000;
     bubble.style.background = `linear-gradient(135deg, ${friend.colorFrom}, ${friend.colorTo})`;
-    bubble.style.opacity = friend.isRealFriend && friend.isOnline === false ? '0.68' : '1';
-    bubble.classList.toggle('zen-avatar-moving', friend.speedKmh >= 1.5);
+    bubble.style.opacity = isStale
+      ? '0.55'
+      : friend.isRealFriend && friend.isOnline === false
+        ? '0.68'
+        : '1';
+    bubble.classList.toggle('zen-avatar-moving', friend.speedKmh >= 1.5 && !isStale);
   }
 
   const inner = root.querySelector('.zen-avatar-inner') as HTMLDivElement | null;
@@ -285,7 +293,17 @@ function updateFriendMarkerDom(root: HTMLDivElement, friend: Friend, isSelected:
 
   const nameLabel = root.querySelector('.zen-name-label') as HTMLDivElement | null;
   if (nameLabel) {
-    const onlinePrefix = friend.isRealFriend ? (friend.isOnline === false ? '⚪ ' : '🟢 ') : '';
+    const isStale =
+      Boolean(friend.isRealFriend) &&
+      friend.capturedAtMs != null &&
+      Date.now() - friend.capturedAtMs > 15 * 60_000;
+    const onlinePrefix = friend.isRealFriend
+      ? isStale
+        ? '🕘 '
+        : friend.isOnline === false
+          ? '⚪ '
+          : '🟢 '
+      : '';
     nameLabel.textContent = `${onlinePrefix}${friend.name}`;
   }
 
@@ -674,6 +692,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
       const v4Subjects: MotionV4Subject[] = [];
       for (const f of curFriends) {
         if (f.privacyMode === 'blurred' || f.privacyMode === 'frozen') continue;
+        if (f.isRealFriend && (f.shareStatus === 'off' || f.capturedAtMs == null)) continue;
         v4Subjects.push({
           id: f.id,
           name: f.name,
@@ -1379,7 +1398,11 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     const map = mapRef.current;
     if (!map) return;
 
-    const liveIds = new Set(friends.map((f) => f.id));
+    // Never plot real friends who have paused sharing or have no captured coordinate yet
+    const drawableFriends = friends.filter(
+      (f) => !(f.isRealFriend && (f.shareStatus === 'off' || f.capturedAtMs == null)),
+    );
+    const liveIds = new Set(drawableFriends.map((f) => f.id));
     friendMarkersRef.current.forEach((m, id) => {
       if (!liveIds.has(id)) {
         m.remove();
@@ -1387,7 +1410,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
       }
     });
 
-    friends.forEach((f) => {
+    drawableFriends.forEach((f) => {
       const p = toMapCoord(f.coord, mapStyle);
       const isSelected = f.id === selectedFriendId;
       const existing = friendMarkersRef.current.get(f.id);
@@ -1410,7 +1433,9 @@ export const ZenMap: React.FC<ZenMapProps> = ({
       }
     });
 
-    const selFriend = selectedFriendId ? friends.find((f) => f.id === selectedFriendId) : null;
+    const selFriend = selectedFriendId
+      ? drawableFriends.find((f) => f.id === selectedFriendId)
+      : null;
     if (selFriend) {
       const p1 = toMapCoord(user.coord, mapStyle);
       const p2 = toMapCoord(selFriend.coord, mapStyle);

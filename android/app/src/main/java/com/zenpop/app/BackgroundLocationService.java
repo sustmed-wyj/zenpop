@@ -71,6 +71,7 @@ public class BackgroundLocationService extends Service implements LocationListen
     private String emoji = "😎";
     private String colorFrom = "#6366f1";
     private String colorTo = "#ec4899";
+    private String shareStatus = "off";
     private String privacyMode = "precise";
     private int blurRadiusMeters = 0;
     private boolean hasFrozenCoord = false;
@@ -143,6 +144,9 @@ public class BackgroundLocationService extends Service implements LocationListen
         }
         if (intent.hasExtra("colorTo")) {
             colorTo = safe(intent.getStringExtra("colorTo"));
+        }
+        if (intent.hasExtra("shareStatus")) {
+            shareStatus = safe(intent.getStringExtra("shareStatus"));
         }
         if (intent.hasExtra("privacyMode")) {
             privacyMode = safe(intent.getStringExtra("privacyMode"));
@@ -238,6 +242,12 @@ public class BackgroundLocationService extends Service implements LocationListen
         if (supabaseUrl.isEmpty() || supabaseAnonKey.isEmpty() || roomCode.isEmpty() || userId.isEmpty()) {
             return;
         }
+        if ("off".equals(shareStatus)) {
+            return;
+        }
+        if ("frozen".equals(privacyMode) && !hasFrozenCoord) {
+            return;
+        }
         if (executor == null || executor.isShutdown()) {
             return;
         }
@@ -302,10 +312,17 @@ public class BackgroundLocationService extends Service implements LocationListen
                 body.put("battery", bat[0]);
                 body.put("is_charging", bat[1] == 1);
                 body.put("privacy_mode", privacyMode);
+                body.put("share_status", shareStatus);
+                body.put("source", "gps");
                 body.put("blur_radius_m", blurRadiusMeters);
                 body.put("place_name", fPlace);
                 body.put("place_emoji", fPlaceEmoji);
-                body.put("updated_at", toIsoUtc(timeMs));
+                String isoNow = toIsoUtc(System.currentTimeMillis());
+                String isoCap = toIsoUtc(timeMs);
+                body.put("captured_at", isoCap);
+                body.put("sent_at", isoNow);
+                body.put("presence_at", isoNow);
+                body.put("updated_at", isoCap);
 
                 byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
                 try (OutputStream os = conn.getOutputStream()) {

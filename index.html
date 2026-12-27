@@ -48,18 +48,34 @@
             var box = document.getElementById('zen-boot-error');
             if (!box) return;
             box.style.display = 'block';
-            var html =
-              '<div style="font-weight:800;font-size:14px;color:#fda4af;margin-bottom:6px;">' +
-              String(title || '启动出错') +
-              '</div>' +
-              '<div style="font-size:11px;line-height:1.5;color:#cbd5e1;word-break:break-all;">' +
-              String(detail || '') +
-              '</div>' +
-              '<div style="margin-top:8px;font-size:10px;color:#64748b;word-break:break-all;">当前地址：' +
-              window.location.href +
-              '</div>' +
-              '<button onclick="window.location.reload()" style="margin-top:12px;width:100%;padding:10px;border:none;border-radius:12px;background:linear-gradient(90deg,#6366f1,#ec4899);color:#fff;font-weight:800;font-size:13px;">点此刷新重试</button>';
-            box.innerHTML = html;
+            while (box.firstChild) {
+              box.removeChild(box.firstChild);
+            }
+
+            var heading = document.createElement('div');
+            heading.style.cssText = 'font-weight:800;font-size:14px;color:#fda4af;margin-bottom:6px;';
+            heading.textContent = String(title || '启动出错');
+
+            var desc = document.createElement('div');
+            desc.style.cssText = 'font-size:11px;line-height:1.5;color:#cbd5e1;word-break:break-all;';
+            desc.textContent = String(detail || '');
+
+            var loc = document.createElement('div');
+            loc.style.cssText = 'margin-top:8px;font-size:10px;color:#64748b;word-break:break-all;';
+            loc.textContent = '当前地址：' + window.location.origin + window.location.pathname;
+
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.style.cssText = 'margin-top:12px;width:100%;padding:10px;border:none;border-radius:12px;background:linear-gradient(90deg,#6366f1,#ec4899);color:#fff;font-weight:800;font-size:13px;';
+            btn.textContent = '点此刷新重试';
+            btn.onclick = function () {
+              window.location.reload();
+            };
+
+            box.appendChild(heading);
+            box.appendChild(desc);
+            box.appendChild(loc);
+            box.appendChild(btn);
           } catch (e) {}
         }
 

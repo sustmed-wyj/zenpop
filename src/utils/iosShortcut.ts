@@ -6,12 +6,13 @@ export interface IosShortcutGuide {
   headers: Record<string, string>;
   jsonTemplate: string;
   curlExample: string;
+  securityNotice: string;
 }
 
 /**
- * Generates exact HTTP POST parameters for iPhone Shortcuts Automation
- * ("获取 URL 内容") so an iPhone can silently update its position and battery
- * in the background with zero paid Apple Developer account.
+ * Generates HTTP POST parameters for iPhone Shortcuts Automation ("获取 URL 内容").
+ * Security note: iOS Shortcuts push directly to Supabase REST and bypass web Ghost Mode;
+ * enable only with explicit consent and stop automation when pausing location sharing.
  */
 export function buildIosShortcutGuide(
   syncConfig: SyncConfig,
@@ -46,8 +47,12 @@ export function buildIosShortcutGuide(
     battery: '<电池电量>',
     is_charging: false,
     privacy_mode: 'precise',
+    share_status: 'precise',
+    source: 'gps',
     place_name: 'iPhone 快捷指令更新',
     place_emoji: '🍎',
+    captured_at: '<当前日期 ISO>',
+    presence_at: '<当前日期 ISO>',
     updated_at: '<当前日期 ISO>',
   };
 
@@ -61,11 +66,15 @@ export function buildIosShortcutGuide(
     `  -d '${jsonTemplate.replace(/\n/g, ' ')}'`,
   ].join(' \\\n');
 
+  const securityNotice =
+    '安全提示：iPhone 快捷指令直接上报后端，不会自动同步网页端的“暂停/模糊/冻结”设置。暂停共享时请在「快捷指令 → 自动化」中关闭对应触发器；若使用 v2 安全 Schema，需使用用户登录后签发的 Access Token。';
+
   return {
     ready,
     endpointUrl,
     headers,
     jsonTemplate,
     curlExample,
+    securityNotice,
   };
 }
