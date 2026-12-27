@@ -19,7 +19,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import schemaSqlRaw from '../../supabase/schema_v2_secure.sql?raw';
+import schemaSqlRaw from '../../supabase/schema.sql?raw';
 import { APP_VERSION, BUILD_COMMIT, DEFAULT_APK_URL } from '../services/updateService';
 import type {
   BackgroundKeepAliveMode,
@@ -347,7 +347,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           className="w-full rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-indigo-400 focus:outline-none"
                         />
                         <p className="text-[10px] leading-relaxed text-slate-400">
-                          推荐使用安全版 <code className="text-indigo-300">supabase/schema_v2_secure.sql</code>（匿名 Auth + 房间成员 RLS）；需回退时见 <code className="text-slate-300">rollback_to_v1.sql</code>。
+                          默认复制零断联兼容版 <code className="text-indigo-300">supabase/schema.sql</code>（支持重复执行、补齐 v1.8.0 字段）；后续如需启用严格成员鉴权再使用 <code className="text-slate-300">schema_v2_secure.sql</code>。
                         </p>
                         <button
                           type="button"
@@ -355,7 +355,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             copyText(
                               'schema',
                               schemaSqlRaw,
-                              '已复制 v2 安全建表 SQL！粘到 Supabase SQL Editor 点 Run 即可',
+                              '已复制兼容建表 / 升级 SQL！粘到 Supabase SQL Editor 点 Run 即可',
                             )
                           }
                           className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/20 py-2 text-[11px] font-bold text-indigo-100 hover:bg-indigo-500/35"
@@ -365,7 +365,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           ) : (
                             <Copy className="h-3.5 w-3.5" />
                           )}
-                          <span>{copiedKey === 'schema' ? '已复制 v2 安全 SQL' : '复制 v2 安全建表 SQL'}</span>
+                          <span>{copiedKey === 'schema' ? '已复制兼容 SQL' : '复制兼容建表 / 升级 SQL（零断联）'}</span>
                         </button>
                       </div>
                     )}
