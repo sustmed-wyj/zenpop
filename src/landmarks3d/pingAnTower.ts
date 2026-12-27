@@ -118,6 +118,24 @@ function addPodiumAndPlinth(mb: ArchitecturalMeshBuilder, tier: ArchLodTier): vo
       aoBottom: 0.92,
       aoTop: 1.0,
     });
+    // Museum-model ground-plane craft: South double-height entrance canopy & reflecting forecourt curb
+    mb.addBeveledBox(0, -49.0, 12.2, 13.8, 36, 12, 1.2, ARCH_MAT.STEEL, {
+      aoBottom: 0.80,
+      aoTop: 0.96,
+      capBottom: true,
+    });
+    mb.addBeveledBox(-29.0, -48.5, 3.5, 5.2, 26, 6.5, 0.8, ARCH_MAT.CONCRETE, {
+      aoBottom: 0.78,
+      aoTop: 0.96,
+    });
+    mb.addBeveledBox(29.0, -48.5, 3.5, 5.2, 26, 6.5, 0.8, ARCH_MAT.CONCRETE, {
+      aoBottom: 0.78,
+      aoTop: 0.96,
+    });
+    mb.addBeveledBox(29.0, -48.5, 5.2, 5.8, 22, 4.2, 0.5, ARCH_MAT.SKYLIGHT, {
+      aoBottom: 0.88,
+      aoTop: 1.0,
+    });
   }
 }
 

@@ -17,6 +17,7 @@ export interface NativeBgLocationOptions {
   emoji: string;
   colorFrom: string;
   colorTo: string;
+  shareStatus: string;
   privacyMode: string;
   blurRadiusMeters: number;
   frozenLat?: number;
@@ -76,6 +77,7 @@ function buildOptions(
     emoji: user.emoji,
     colorFrom: user.colorFrom,
     colorTo: user.colorTo,
+    shareStatus: privacy.shareStatus,
     privacyMode: privacy.globalMode,
     blurRadiusMeters: privacy.blurRadiusMeters,
   };
@@ -92,6 +94,9 @@ export async function startBackgroundKeepAlive(
   privacy: PrivacySettings,
   syncConfig: SyncConfig,
 ): Promise<BackgroundStatus> {
+  if (privacy.shareStatus === 'off') {
+    return stopBackgroundKeepAlive(mode);
+  }
   if (Capacitor.isNativePlatform()) {
     await BackgroundLocation.start(buildOptions(mode, user, privacy, syncConfig));
     return getBackgroundKeepAliveStatus(mode);
@@ -128,6 +133,10 @@ export async function updateBackgroundKeepAlive(
   privacy: PrivacySettings,
   syncConfig: SyncConfig,
 ): Promise<void> {
+  if (privacy.shareStatus === 'off') {
+    await stopBackgroundKeepAlive(mode);
+    return;
+  }
   if (Capacitor.isNativePlatform()) {
     await BackgroundLocation.updateConfig(buildOptions(mode, user, privacy, syncConfig)).catch(
       () => undefined,

@@ -1,11 +1,13 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Battery,
   Check,
+  ChevronDown,
   Cloud,
   Copy,
   Download,
   Link2,
+  LogOut,
   MapPin,
   Plus,
   RefreshCw,
@@ -14,14 +16,16 @@ import {
   Trash2,
   Upload,
   UserCircle,
+  Wrench,
   X,
 } from 'lucide-react';
 import schemaSqlRaw from '../../supabase/schema.sql?raw';
-import { APP_VERSION, DEFAULT_APK_URL } from '../services/updateService';
+import { APP_VERSION, BUILD_COMMIT, DEFAULT_APK_URL } from '../services/updateService';
 import type {
   BackgroundKeepAliveMode,
   BackgroundStatus,
   CityPreset,
+  ConnectionState,
   Friend,
   SavedPlace,
   SyncConfig,
@@ -32,17 +36,14 @@ import { CITY_PRESETS } from '../services/simulation';
 import { getSyncStatus } from '../services/syncService';
 import { formatDuration } from '../utils/coordTransform';
 import { PLACE_PRESETS } from '../utils/places';
-import { buildInviteUrl, decodeInviteCode, encodeInviteCode } from '../utils/invite';
+import {
+  buildInviteUrl,
+  decodeInviteCode,
+  encodeInviteCode,
+  type InvitePayload,
+} from '../utils/invite';
 import { buildIosShortcutGuide } from '../utils/iosShortcut';
 import { getFeaturedLandmarks, type MapLandmark } from '../utils/landmarks';
-import { TRAIL_SKIN_META, type TrailSkinId } from '../trails/types';
-import {
-  ARCH_LIGHTING_META,
-  ARCH_STYLE_META,
-  type ArchLightingId,
-  type ArchStyleId,
-} from '../landmarks3d/types';
-import { PING_AN_ASSET } from '../landmarks3d/pingAnTower';
 import {
   KEEP_ALIVE_INTERVALS,
   openAndroidBatterySettings,
@@ -57,36 +58,18 @@ interface SettingsModalProps {
   useRealGps: boolean;
   gpsStatus: 'locating' | 'real' | 'sim' | 'denied';
   syncConfig: SyncConfig;
+  connectionState: ConnectionState;
   bgStatus: BackgroundStatus;
   bgEnabled: boolean;
   bgMode: BackgroundKeepAliveMode;
-  shakeEnabled: boolean;
-  weatherFxEnabled: boolean;
-  geofenceAlertsEnabled: boolean;
-  autoDayNightMap: boolean;
-  showLandmarks: boolean;
-  archStyle: ArchStyleId;
-  archLighting: ArchLightingId;
-  rainbowTrailsEnabled: boolean;
-  trailSkin: TrailSkinId;
   onClose: () => void;
   onSelectCity: (city: CityPreset) => void;
   onToggleRealGps: (next: boolean) => void;
   onUpdateSyncConfig: (next: SyncConfig) => void;
+  onPreviewInvite: (payload: InvitePayload) => void;
+  onLeaveRoom: () => void;
   onToggleBgKeepAlive: (next: boolean) => void;
   onChangeBgMode: (mode: BackgroundKeepAliveMode) => void;
-  onToggleShake: (next: boolean) => void;
-  onSimulateShake: () => void;
-  onToggleWeatherFx: (next: boolean) => void;
-  onToggleGeofenceAlerts: (next: boolean) => void;
-  onToggleAutoDayNightMap: (next: boolean) => void;
-  onToggleShowLandmarks: (next: boolean) => void;
-  onSelectArchStyle: (style: ArchStyleId) => void;
-  onSelectArchLighting: (lighting: ArchLightingId) => void;
-  onOpenLandmarkLab: () => void;
-  onToggleRainbowTrails: (next: boolean) => void;
-  onSelectTrailSkin: (skin: TrailSkinId) => void;
-  onOpenTrailLab: () => void;
   onFlyToLandmark: (landmark: MapLandmark) => void;
   onExportBackup: () => void;
   onImportBackup: (jsonText: string) => void;
@@ -111,36 +94,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useRealGps,
   gpsStatus,
   syncConfig,
+  connectionState,
   bgStatus,
   bgEnabled,
   bgMode,
-  shakeEnabled,
-  weatherFxEnabled,
-  geofenceAlertsEnabled,
-  autoDayNightMap,
-  showLandmarks,
-  archStyle,
-  archLighting,
-  rainbowTrailsEnabled,
-  trailSkin,
   onClose,
   onSelectCity,
   onToggleRealGps,
   onUpdateSyncConfig,
+  onPreviewInvite,
+  onLeaveRoom,
   onToggleBgKeepAlive,
   onChangeBgMode,
-  onToggleShake,
-  onSimulateShake,
-  onToggleWeatherFx,
-  onToggleGeofenceAlerts,
-  onToggleAutoDayNightMap,
-  onToggleShowLandmarks,
-  onSelectArchStyle,
-  onSelectArchLighting,
-  onOpenLandmarkLab,
-  onToggleRainbowTrails,
-  onSelectTrailSkin,
-  onOpenTrailLab,
   onFlyToLandmark,
   onExportBackup,
   onImportBackup,
@@ -158,11 +123,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [customPlaceName, setCustomPlaceName] = useState('');
   const [customPlaceEmoji, setCustomPlaceEmoji] = useState('📍');
+  const [devConfigOpen, setDevConfigOpen] = useState(
+    () => !syncConfig.supabaseUrl.trim() || !syncConfig.supabaseAnonKey.trim(),
+  );
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
 
   if (!open) return null;
 
-  const syncStatus = getSyncStatus(syncConfig);
+  const syncStatus = getSyncStatus(syncConfig, connectionState);
   const iosGuide = buildIosShortcutGuide(syncConfig, user);
   const isLocalhost =
     typeof window !== 'undefined' &&
@@ -234,22 +211,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       onToast('口令或链接格式无效，请检查后重试');
       return;
     }
-    onUpdateSyncConfig({
-      ...syncConfig,
-      enabled: true,
-      transport: decoded.transport,
-      roomCode: decoded.roomCode,
-      supabaseUrl: decoded.supabaseUrl ?? syncConfig.supabaseUrl,
-      supabaseAnonKey: decoded.supabaseAnonKey ?? syncConfig.supabaseAnonKey,
-      showDemoFriends: false,
-    });
     setJoinInput('');
-    onToast(`已加入房间「${decoded.roomCode}」🎉`);
+    onPreviewInvite(decoded);
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/65 p-3 backdrop-blur-sm sm:items-center">
-      <div className="zen-pop-in glass-card max-h-[88vh] w-full max-w-md overflow-y-auto rounded-3xl p-5 text-white no-scrollbar">
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/65 p-3 backdrop-blur-sm sm:items-center"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="设置 · 联机与后台保活"
+        onClick={(e) => e.stopPropagation()}
+        className="zen-pop-in glass-card max-h-[88vh] w-full max-w-md overflow-y-auto rounded-3xl p-5 text-white no-scrollbar"
+      >
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-base font-black">设置 · 联机与后台保活</h2>
@@ -335,47 +312,64 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
 
                 {syncConfig.transport === 'supabase' && (
-                  <>
-                    <input
-                      type="text"
-                      placeholder="Supabase Project URL (https://xxx.supabase.co)"
-                      value={syncConfig.supabaseUrl}
-                      onChange={(e) =>
-                        onUpdateSyncConfig({ ...syncConfig, supabaseUrl: e.target.value })
-                      }
-                      className="w-full rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-indigo-400 focus:outline-none"
-                    />
-                    <input
-                      type="password"
-                      placeholder="Supabase Anon Public Key"
-                      value={syncConfig.supabaseAnonKey}
-                      onChange={(e) =>
-                        onUpdateSyncConfig({ ...syncConfig, supabaseAnonKey: e.target.value })
-                      }
-                      className="w-full rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-indigo-400 focus:outline-none"
-                    />
-                    <p className="text-[10px] text-slate-400">
-                      建表脚本见项目 <code className="text-indigo-300">supabase/schema.sql</code>（免费档 0 元，两人用绰绰有余）。
-                    </p>
+                  <div className="rounded-xl border border-white/10 bg-slate-950/45">
                     <button
                       type="button"
-                      onClick={() =>
-                        copyText(
-                          'schema',
-                          schemaSqlRaw,
-                          '已复制最新建表 SQL！粘到 Supabase SQL Editor 点 Run 即可升级离线历史表',
-                        )
-                      }
-                      className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/20 py-2 text-[11px] font-bold text-indigo-100 hover:bg-indigo-500/35"
+                      onClick={() => setDevConfigOpen((v) => !v)}
+                      className="flex w-full items-center justify-between px-3 py-2 text-[11px] font-bold text-slate-300 hover:text-white"
                     >
-                      {copiedKey === 'schema' ? (
-                        <Check className="h-3.5 w-3.5" />
-                      ) : (
-                        <Copy className="h-3.5 w-3.5" />
-                      )}
-                      <span>{copiedKey === 'schema' ? '已复制最新建表 SQL' : '复制最新建表 SQL'}</span>
+                      <span className="flex items-center gap-1.5">
+                        <Wrench className="h-3.5 w-3.5 text-indigo-300" />
+                        <span>开发者 / 自建后端配置</span>
+                      </span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 transition-transform ${devConfigOpen ? 'rotate-180' : ''}`}
+                      />
                     </button>
-                  </>
+                    {devConfigOpen && (
+                      <div className="space-y-2 border-t border-white/10 p-2.5">
+                        <input
+                          type="text"
+                          placeholder="Supabase Project URL (https://xxx.supabase.co)"
+                          value={syncConfig.supabaseUrl}
+                          onChange={(e) =>
+                            onUpdateSyncConfig({ ...syncConfig, supabaseUrl: e.target.value })
+                          }
+                          className="w-full rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-indigo-400 focus:outline-none"
+                        />
+                        <input
+                          type="password"
+                          placeholder="Supabase Anon Public Key"
+                          value={syncConfig.supabaseAnonKey}
+                          onChange={(e) =>
+                            onUpdateSyncConfig({ ...syncConfig, supabaseAnonKey: e.target.value })
+                          }
+                          className="w-full rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-indigo-400 focus:outline-none"
+                        />
+                        <p className="text-[10px] leading-relaxed text-slate-400">
+                          默认复制零断联兼容版 <code className="text-indigo-300">supabase/schema.sql</code>（支持重复执行、补齐 v1.8.0 字段）；后续如需启用严格成员鉴权再使用 <code className="text-slate-300">schema_v2_secure.sql</code>。
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            copyText(
+                              'schema',
+                              schemaSqlRaw,
+                              '已复制兼容建表 / 升级 SQL！粘到 Supabase SQL Editor 点 Run 即可',
+                            )
+                          }
+                          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/20 py-2 text-[11px] font-bold text-indigo-100 hover:bg-indigo-500/35"
+                        >
+                          {copiedKey === 'schema' ? (
+                            <Check className="h-3.5 w-3.5" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" />
+                          )}
+                          <span>{copiedKey === 'schema' ? '已复制兼容 SQL' : '复制兼容建表 / 升级 SQL（零断联）'}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 )}
 
                 {syncConfig.transport === 'local-room' && (
@@ -486,6 +480,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     ))}
                   </div>
                 )}
+                <button
+                  type="button"
+                  onClick={onLeaveRoom}
+                  className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-xl border border-rose-400/30 bg-rose-500/15 py-2 text-[11px] font-bold text-rose-100 hover:bg-rose-500/30"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>退出当前房间并清空本地房间会话</span>
+                </button>
               </div>
             )}
 
@@ -622,28 +624,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </ol>
 
               {iosGuide.ready ? (
-                <div className="mt-2.5 grid grid-cols-3 gap-1.5">
-                  <button
-                    onClick={() => copyText('ios-url', iosGuide.endpointUrl, '已复制上报 URL ✅')}
-                    className="flex items-center justify-center gap-1 rounded-xl bg-white/15 py-2 text-[10px] font-bold text-white hover:bg-white/25"
-                  >
-                    {copiedKey === 'ios-url' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                    <span>复制 URL</span>
-                  </button>
-                  <button
-                    onClick={() => copyText('ios-key', iosGuide.headers.apikey, '已复制 Anon Key ✅')}
-                    className="flex items-center justify-center gap-1 rounded-xl bg-white/15 py-2 text-[10px] font-bold text-white hover:bg-white/25"
-                  >
-                    {copiedKey === 'ios-key' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                    <span>复制 Key</span>
-                  </button>
-                  <button
-                    onClick={() => copyText('ios-json', iosGuide.jsonTemplate, '已复制 JSON 模板 ✅')}
-                    className="flex items-center justify-center gap-1 rounded-xl bg-pink-500/35 py-2 text-[10px] font-bold text-white hover:bg-pink-500/50"
-                  >
-                    {copiedKey === 'ios-json' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                    <span>JSON 模板</span>
-                  </button>
+                <div className="mt-2.5 space-y-2">
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      onClick={() => copyText('ios-url', iosGuide.endpointUrl, '已复制上报 URL ✅')}
+                      className="flex items-center justify-center gap-1 rounded-xl bg-white/15 py-2 text-[10px] font-bold text-white hover:bg-white/25"
+                    >
+                      {copiedKey === 'ios-url' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                      <span>复制 URL</span>
+                    </button>
+                    <button
+                      onClick={() => copyText('ios-key', iosGuide.headers.apikey, '已复制 Anon Key ✅')}
+                      className="flex items-center justify-center gap-1 rounded-xl bg-white/15 py-2 text-[10px] font-bold text-white hover:bg-white/25"
+                    >
+                      {copiedKey === 'ios-key' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                      <span>复制 Key</span>
+                    </button>
+                    <button
+                      onClick={() => copyText('ios-json', iosGuide.jsonTemplate, '已复制 JSON 模板 ✅')}
+                      className="flex items-center justify-center gap-1 rounded-xl bg-pink-500/35 py-2 text-[10px] font-bold text-white hover:bg-pink-500/50"
+                    >
+                      {copiedKey === 'ios-json' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                      <span>JSON 模板</span>
+                    </button>
+                  </div>
+                  <p className="rounded-xl bg-amber-500/15 px-2.5 py-1.5 text-[10px] leading-relaxed text-amber-100">
+                    {iosGuide.securityNotice}
+                  </p>
                 </div>
               ) : (
                 <p className="mt-2 rounded-xl bg-slate-950/50 px-2.5 py-2 text-[10px] text-amber-200/90">
@@ -659,7 +666,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   💾 回忆数据备份与版本更新
                 </div>
                 <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold text-emerald-100">
-                  v{APP_VERSION}
+                  v{APP_VERSION} ({BUILD_COMMIT})
                 </span>
               </div>
 
@@ -901,276 +908,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   ))}
                 </div>
               )}
-            </div>
-
-            {/* Interactive & Atmosphere Features */}
-            <div className="space-y-2 rounded-2xl border border-pink-400/25 bg-pink-500/10 p-3">
-              <div className="text-xs font-black text-pink-100">
-                ✨ 互动与氛围特效
-              </div>
-
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <div className="text-xs font-bold text-white">📱 摇一摇感应（碰一碰 / 隔空想你）</div>
-                  <div className="text-[10px] text-slate-300/90">
-                    在 100m 内触发见面碰一碰，异地发送隔空想你
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onToggleShake(!shakeEnabled)}
-                  className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
-                    shakeEnabled ? 'bg-pink-500' : 'bg-white/20'
-                  }`}
-                >
-                  <div
-                    className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                      shakeEnabled ? 'translate-x-5' : 'translate-x-0'
-                    }`}
-                  />
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={onSimulateShake}
-                className="w-full rounded-xl bg-gradient-to-r from-pink-500/80 to-indigo-500/80 py-2 text-[11px] font-bold text-white shadow hover:brightness-110 active:scale-[0.98]"
-              >
-                点此模拟摇一摇 💕
-              </button>
-
-              <div className="flex items-center justify-between gap-2 pt-1">
-                <div>
-                  <div className="text-xs font-bold text-white">🌧️ 天气动态氛围特效（雨雪/星空）</div>
-                  <div className="text-[10px] text-slate-300/90">
-                    随当前实时天气在地图上呈现雨丝、雪花或星空
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onToggleWeatherFx(!weatherFxEnabled)}
-                  className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
-                    weatherFxEnabled ? 'bg-sky-500' : 'bg-white/20'
-                  }`}
-                >
-                  <div
-                    className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                      weatherFxEnabled ? 'translate-x-5' : 'translate-x-0'
-                    }`}
-                  />
-                </button>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 pt-1">
-                <div>
-                  <div className="text-xs font-bold text-white">🔔 安全到家 / 离开 / 靠近提醒</div>
-                  <div className="text-[10px] text-slate-300/90">
-                    对方到达常用地点或靠近 500m 时弹出提示
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onToggleGeofenceAlerts(!geofenceAlertsEnabled)}
-                  className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
-                    geofenceAlertsEnabled ? 'bg-emerald-500' : 'bg-white/20'
-                  }`}
-                >
-                  <div
-                    className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                      geofenceAlertsEnabled ? 'translate-x-5' : 'translate-x-0'
-                    }`}
-                  />
-                </button>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 pt-1">
-                <div>
-                  <div className="text-xs font-bold text-white">🌇 随真实昼夜自动切地图</div>
-                  <div className="text-[10px] text-slate-300/90">
-                    白天高德活力地图，天黑自动切换高德暗夜霓虹
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onToggleAutoDayNightMap(!autoDayNightMap)}
-                  className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
-                    autoDayNightMap ? 'bg-indigo-500' : 'bg-white/20'
-                  }`}
-                >
-                  <div
-                    className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                      autoDayNightMap ? 'translate-x-5' : 'translate-x-0'
-                    }`}
-                  />
-                </button>
-              </div>
-
-              <div className="space-y-2 pt-1">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="text-xs font-bold text-white">🏛️ 3D 建筑印象地标（深圳平安金融中心首发）</div>
-                    <div className="text-[10px] text-slate-300/90">
-                      真实三维几何 · 微缩结构 × 北欧极简 × 四时印象光影
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onToggleShowLandmarks(!showLandmarks)}
-                    className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
-                      showLandmarks ? 'bg-[#a59985]' : 'bg-white/20'
-                    }`}
-                  >
-                    <div
-                      className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                        showLandmarks ? 'translate-x-5' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-3 gap-1.5">
-                  {ARCH_STYLE_META.map((m) => {
-                    const active = archStyle === m.id;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => onSelectArchStyle(m.id)}
-                        className={`rounded-xl border px-2 py-1.5 text-left transition ${
-                          active
-                            ? 'border-[#dfd3be] bg-white/15 text-[#f7f4ee]'
-                            : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                        }`}
-                      >
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className="h-3 w-3 shrink-0 rounded-full border border-white/30"
-                            style={{ background: m.swatch }}
-                          />
-                          <span className="truncate text-[10px] font-bold">
-                            {m.code}. {m.name}
-                          </span>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="flex items-center gap-1">
-                  {ARCH_LIGHTING_META.map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => onSelectArchLighting(opt.id)}
-                      className={`flex-1 rounded-lg border py-1 text-[10px] font-semibold transition ${
-                        archLighting === opt.id
-                          ? 'border-[#dfd3be]/80 bg-[#dfd3be]/20 text-[#f7f4ee]'
-                          : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onOpenLandmarkLab();
-                    }}
-                    className="rounded-xl border border-[#dfd3be]/45 bg-[#dfd3be]/18 py-2 text-[10px] font-bold text-[#f4f1ea] hover:bg-[#dfd3be]/28"
-                  >
-                    3D 实验室（A/B/C 对比）→
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onFlyToLandmark({
-                        id: PING_AN_ASSET.landmarkId,
-                        name: PING_AN_ASSET.name,
-                        city: PING_AN_ASSET.city,
-                        kind: 'landmark',
-                        artId: 'pingan_fc',
-                        coord: PING_AN_ASSET.coord,
-                        tagline: '599.1m · KPF 建筑微缩三维模型',
-                        accent: '#8ea4bc',
-                      });
-                    }}
-                    className="rounded-xl border border-white/15 bg-white/8 py-2 text-[10px] font-bold text-slate-200 hover:bg-white/15"
-                  >
-                    飞往平安金融中心 3D
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-2 pt-1">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="text-xs font-bold text-white">🎨 移动拖尾艺术皮肤</div>
-                    <div className="text-[10px] text-slate-300/90">
-                      Y2K 未来主义 × 印象派 × 生成式薄膜虹彩（支持个人独立选择）
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onToggleRainbowTrails(!rainbowTrailsEnabled)}
-                    className={`h-7 w-12 shrink-0 rounded-full p-1 transition ${
-                      rainbowTrailsEnabled
-                        ? 'bg-gradient-to-r from-violet-400 via-pink-400 to-sky-400'
-                        : 'bg-white/20'
-                    }`}
-                  >
-                    <div
-                      className={`h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                        rainbowTrailsEnabled ? 'translate-x-5' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-2 gap-1.5">
-                  {TRAIL_SKIN_META.map((m) => {
-                    const active = trailSkin === m.id;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => onSelectTrailSkin(m.id)}
-                        className={`flex items-center gap-2 rounded-xl border p-2 text-left transition ${
-                          active
-                            ? 'border-fuchsia-300 bg-white/15 text-white'
-                            : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                        }`}
-                      >
-                        <span
-                          className="h-6 w-6 shrink-0 rounded-lg border border-white/40 shadow"
-                          style={{ background: m.swatchGradient }}
-                        />
-                        <div className="min-w-0">
-                          <div className="truncate text-[11px] font-black">
-                            {m.code}. {m.name}
-                          </div>
-                          <div className="truncate text-[9px] text-slate-400">{m.enName}</div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenTrailLab();
-                  }}
-                  className="w-full rounded-xl border border-fuchsia-300/40 bg-gradient-to-r from-indigo-500/35 via-fuchsia-500/35 to-pink-500/35 py-2 text-[11px] font-black text-fuchsia-100 hover:brightness-110"
-                >
-                  打开 V3.0 Living Motion 拖尾实验室（真地图对比 + 12 场景）→
-                </button>
-              </div>
             </div>
           </div>
         )}

@@ -186,3 +186,17 @@ alter table public.couple_room_state enable row level security;
 drop policy if exists "allow room read write room state" on public.couple_room_state;
 create policy "allow room read write room state"
   on public.couple_room_state for all using (true) with check (true);
+
+-- v1.8.0 零断联平滑升级字段（兼容旧版与新版客户端，不改变现有 RLS，支持重复执行）
+alter table public.user_locations add column if not exists captured_at timestamptz;
+alter table public.user_locations add column if not exists sent_at timestamptz;
+alter table public.user_locations add column if not exists presence_at timestamptz not null default now();
+alter table public.user_locations add column if not exists source text not null default 'gps';
+alter table public.user_locations add column if not exists accuracy_m double precision;
+alter table public.user_locations add column if not exists share_status text not null default 'off';
+alter table public.user_locations alter column lat drop not null;
+alter table public.user_locations alter column lng drop not null;
+
+alter table public.couple_room_state add column if not exists deleted_countdown_ids jsonb not null default '{}'::jsonb;
+alter table public.couple_room_state add column if not exists deleted_bump_ids jsonb not null default '{}'::jsonb;
+alter table public.couple_room_state add column if not exists state_version bigint not null default 1;

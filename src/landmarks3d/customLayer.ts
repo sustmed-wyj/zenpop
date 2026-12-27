@@ -134,6 +134,30 @@ export function selectArchLod(zoom: number): ArchLodTier {
   return 'near';
 }
 
+function typedArraysEqual(
+  a: Float32Array | Uint16Array,
+  b: Float32Array | Uint16Array,
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+/** Exact equality check so byte-identical LOD tiers share a single CPU bundle & GPU VBO/IBO. */
+export function areLodBundlesEqual(
+  a: ArchitecturalLodBundle,
+  b: ArchitecturalLodBundle,
+): boolean {
+  return (
+    typedArraysEqual(a.solid.vertices, b.solid.vertices) &&
+    typedArraysEqual(a.solid.indices, b.solid.indices) &&
+    typedArraysEqual(a.shadowVertices, b.shadowVertices) &&
+    typedArraysEqual(a.shadowIndices, b.shadowIndices)
+  );
+}
+
 export class ArchitecturalLandmarkLayer implements CustomLayerInterface {
   readonly id = 'zen-3d-landmarks';
   readonly type = 'custom' as const;
@@ -163,6 +187,18 @@ export class ArchitecturalLandmarkLayer implements CustomLayerInterface {
 
   getActiveLod(): ArchLodTier {
     return this.activeLod;
+  }
+
+  /** True only when the WebGL solid shader program successfully compiled and linked. */
+  isReady(): boolean {
+    return Boolean(this.solidProg);
+  }
+
+  getGpuCacheStats(): { entries: number; uniqueBuffers: number } {
+    return {
+      entries: this.gpuCache.size,
+      uniqueBuffers: new Set(this.gpuCache.values()).size,
+    };
   }
 
   updateConfig(partial: Partial<ArchLayerConfig>): void {
@@ -207,6 +243,10 @@ export class ArchitecturalLandmarkLayer implements CustomLayerInterface {
         'u_matLouver',
         'u_matSkylight',
         'u_matPlinth',
+        'u_matTerracotta',
+        'u_matGlazedGold',
+        'u_matCobaltTile',
+        'u_matRosePearl',
       ]) {
         this.solidUniforms[name] = gl.getUniformLocation(this.solidProg, name);
       }
@@ -232,9 +272,34 @@ export class ArchitecturalLandmarkLayer implements CustomLayerInterface {
     if (existing) return existing;
 
     let bundle = this.cpuCache.get(key);
+    const otherTiers: ArchLodTier[] = ['far', 'mid', 'near'].filter(
+      (t) => t !== tier,
+    ) as ArchLodTier[];
+
     if (!bundle) {
       bundle = asset.buildLod(tier);
+      // Reuse byte-identical sibling tier (e.g. mid === near on 19/33 assets) to eliminate duplicate GPU memory
+      for (const otherTier of otherTiers) {
+        const otherKey = `${asset.landmarkId}:${otherTier}`;
+        const otherBundle = this.cpuCache.get(otherKey);
+        if (otherBundle && areLodBundlesEqual(otherBundle, bundle)) {
+          bundle = otherBundle;
+          break;
+        }
+      }
       this.cpuCache.set(key, bundle);
+    }
+
+    // Even after a style reload clears gpuCache, reuse sibling GPU buffers if cpuCache already shares the same bundle
+    for (const otherTier of otherTiers) {
+      const otherKey = `${asset.landmarkId}:${otherTier}`;
+      if (this.cpuCache.get(otherKey) === bundle) {
+        const otherGpu = this.gpuCache.get(otherKey);
+        if (otherGpu) {
+          this.gpuCache.set(key, otherGpu);
+          return otherGpu;
+        }
+      }
     }
 
     const solidVbo = gl.createBuffer();
@@ -273,14 +338,21 @@ export class ArchitecturalLandmarkLayer implements CustomLayerInterface {
     if (!map || !this.config.visible || !this.solidProg) return;
 
     const zoom = map.getZoom();
-    if (zoom < 9.5) return;
+    if (zoom < 10.0) return;
 
     const tier = selectArchLod(zoom);
     this.activeLod = tier;
 
-    // Gentle opacity fade-in between zoom 9.5 and 10.6 so distant landmarks appear gracefully
-    const opacity = Math.max(0, Math.min(1, (zoom - 9.5) / 1.1));
+    // Gentle opacity fade-in between zoom 10.0 and 11.0 so distant landmarks hand off cleanly from 2D SVG
+    const opacity = Math.max(0, Math.min(1, (zoom - 10.0) / 1.0));
     if (opacity < 0.02) return;
+
+    // Viewport bounds culling padded by ±0.15° so tall skyscrapers never pop at viewport edges
+    const bounds = map.getBounds();
+    const minLng = bounds.getWest() - 0.15;
+    const maxLng = bounds.getEast() + 0.15;
+    const minLat = bounds.getSouth() - 0.15;
+    const maxLat = bounds.getNorth() + 0.15;
 
     const isDarkMap = this.config.mapStyle === 'amap-dark';
     const tod: ArchTimeOfDay =
@@ -309,12 +381,21 @@ export class ArchitecturalLandmarkLayer implements CustomLayerInterface {
     gl.disable(gl.CULL_FACE);
 
     for (const asset of this.assets) {
+      const anchored = toMapCoord(asset.coord, this.config.mapStyle);
+      if (
+        anchored.lng < minLng ||
+        anchored.lng > maxLng ||
+        anchored.lat < minLat ||
+        anchored.lat > maxLat
+      ) {
+        continue;
+      }
+
       const gpu = this.getOrBuildGpuBuffers(gl, asset, tier);
       if (!gpu) continue;
 
-      const anchored = toMapCoord(asset.coord, this.config.mapStyle);
       const mc = maplibregl.MercatorCoordinate.fromLngLat([anchored.lng, anchored.lat], 0);
-      const scale = mc.meterInMercatorCoordinateUnits();
+      const scale = mc.meterInMercatorCoordinateUnits() * (asset.miniatureScale ?? 1.0);
       const bearingRad = (asset.bearingDeg * Math.PI) / 180;
 
       buildModelMatrixD(mc.x, mc.y, mc.z, scale, bearingRad, this.modelMat);
@@ -403,13 +484,26 @@ export class ArchitecturalLandmarkLayer implements CustomLayerInterface {
       gl.uniform1f(u.u_heightMeters, asset.realHeightMeters);
       gl.uniform1f(u.u_darkCssFilter, isDarkMap ? 1.0 : 0.0);
 
-      gl.uniform3f(u.u_matGlass, lighting.matGlass[0], lighting.matGlass[1], lighting.matGlass[2]);
-      gl.uniform3f(u.u_matSteel, lighting.matSteel[0], lighting.matSteel[1], lighting.matSteel[2]);
-      gl.uniform3f(u.u_matStone, lighting.matStone[0], lighting.matStone[1], lighting.matStone[2]);
+      const tint = asset.paletteTint;
+      const gCol = tint?.glass ?? lighting.matGlass;
+      const stCol = tint?.steel ?? lighting.matSteel;
+      const snCol = tint?.stone ?? lighting.matStone;
+      const tcCol = tint?.terracotta ?? lighting.matTerracotta;
+      const ggCol = tint?.glazedGold ?? lighting.matGlazedGold;
+      const ctCol = tint?.cobaltTile ?? lighting.matCobaltTile;
+      const rpCol = tint?.rosePearl ?? lighting.matRosePearl;
+
+      gl.uniform3f(u.u_matGlass, gCol[0], gCol[1], gCol[2]);
+      gl.uniform3f(u.u_matSteel, stCol[0], stCol[1], stCol[2]);
+      gl.uniform3f(u.u_matStone, snCol[0], snCol[1], snCol[2]);
       gl.uniform3f(u.u_matConcrete, lighting.matConcrete[0], lighting.matConcrete[1], lighting.matConcrete[2]);
       gl.uniform3f(u.u_matLouver, lighting.matLouver[0], lighting.matLouver[1], lighting.matLouver[2]);
       gl.uniform3f(u.u_matSkylight, lighting.matSkylight[0], lighting.matSkylight[1], lighting.matSkylight[2]);
       gl.uniform3f(u.u_matPlinth, lighting.matPlinth[0], lighting.matPlinth[1], lighting.matPlinth[2]);
+      gl.uniform3f(u.u_matTerracotta, tcCol[0], tcCol[1], tcCol[2]);
+      gl.uniform3f(u.u_matGlazedGold, ggCol[0], ggCol[1], ggCol[2]);
+      gl.uniform3f(u.u_matCobaltTile, ctCol[0], ctCol[1], ctCol[2]);
+      gl.uniform3f(u.u_matRosePearl, rpCol[0], rpCol[1], rpCol[2]);
 
       gl.drawElements(gl.TRIANGLES, gpu.solidIndexCount, gl.UNSIGNED_SHORT, 0);
     }
@@ -418,7 +512,8 @@ export class ArchitecturalLandmarkLayer implements CustomLayerInterface {
   }
 
   onRemove(_map: maplibregl.Map, gl: WebGLRenderingContext | WebGL2RenderingContext): void {
-    this.gpuCache.forEach((gpu) => {
+    const uniqueGpu = new Set(this.gpuCache.values());
+    uniqueGpu.forEach((gpu) => {
       gl.deleteBuffer(gpu.solidVbo);
       gl.deleteBuffer(gpu.solidIbo);
       gl.deleteBuffer(gpu.shadowVbo);

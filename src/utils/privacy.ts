@@ -1,4 +1,4 @@
-import type { LatLng, PrivacyMode, PrivacySettings } from '../types';
+import type { LatLng, PrivacyMode, PrivacySettings, ShareStatus } from '../types';
 import { offsetCoord } from './coordTransform';
 
 export interface ResolvedLocation {
@@ -6,6 +6,33 @@ export interface ResolvedLocation {
   coord: LatLng;
   blurRadiusMeters: number;
   isFrozen: boolean;
+}
+
+export interface PublishablePrivacyResult {
+  canPublishCoord: boolean;
+  shareStatus: ShareStatus;
+  mode: PrivacyMode;
+  coord: LatLng | null;
+  blurRadiusMeters: number;
+  isFrozen: boolean;
+}
+
+/** Per-session random salt so blurred offsets are not publicly predictable from timestamp + fixed string */
+let sessionBlurSalt: string | null = null;
+function getSessionBlurSalt(): string {
+  if (sessionBlurSalt) return sessionBlurSalt;
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      const buf = new Uint32Array(2);
+      crypto.getRandomValues(buf);
+      sessionBlurSalt = `${buf[0].toString(36)}_${buf[1].toString(36)}`;
+      return sessionBlurSalt;
+    }
+  } catch {
+    // Fallback below
+  }
+  sessionBlurSalt = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  return sessionBlurSalt;
 }
 
 /** Deterministic fast string hash -> unsigned 32-bit integer */
@@ -22,38 +49,63 @@ function seededUnit(seed: string): number {
   return (hashString(seed) % 100000) / 100000;
 }
 
+/**
+ * Room-level uniform privacy mode (per-friend overrides are intentionally ignored
+ * so the UI never promises per-recipient isolation that a shared room broadcast cannot enforce).
+ */
 export function getEffectivePrivacyMode(
   settings: PrivacySettings,
-  friendId?: string,
+  _friendId?: string,
   nowMs: number = Date.now(),
 ): PrivacyMode {
-  if (friendId && settings.perFriendOverrides[friendId]) {
-    const override = settings.perFriendOverrides[friendId];
-    if (override === 'frozen' && settings.frozenUntilMs && nowMs >= settings.frozenUntilMs) {
-      return 'precise';
-    }
-    return override;
-  }
+  const baseMode: PrivacyMode =
+    settings.shareStatus && settings.shareStatus !== 'off'
+      ? settings.shareStatus
+      : settings.globalMode;
 
-  if (settings.globalMode === 'frozen' && settings.frozenUntilMs && nowMs >= settings.frozenUntilMs) {
+  if (baseMode === 'frozen' && settings.frozenUntilMs && nowMs >= settings.frozenUntilMs) {
     return 'precise';
   }
-  return settings.globalMode;
+  return baseMode;
+}
+
+export function getEffectiveShareStatus(
+  settings: PrivacySettings,
+  nowMs: number = Date.now(),
+): ShareStatus {
+  if (settings.shareStatus === 'off') return 'off';
+  return getEffectivePrivacyMode(settings, undefined, nowMs);
 }
 
 /**
- * Resolve what location is shown to friends (or a specific friend) under Zenly-style Ghost Mode.
- * - `precise`: exact coordinate
- * - `blurred`: deterministic pseudo-random offset within 50% of blur radius (stable per 5-min bucket)
- * - `frozen`: locked to `frozenCoord` (or realCoord fallback if not yet set)
+ * Compute blurred offset using a per-session secret salt + 5-min bucket
+ * so the coarse marker stays stable locally without leaking a reversible offset.
+ */
+function computeBlurredCoord(
+  realCoord: LatLng,
+  blurRadiusMeters: number,
+  nowMs: number,
+  scope: string,
+): LatLng {
+  const bucket = Math.floor(nowMs / (5 * 60 * 1000));
+  const salt = getSessionBlurSalt();
+  const seedBase = `${salt}:${scope}:${bucket}`;
+  const angle = seededUnit(`${seedBase}:a`) * Math.PI * 2;
+  const distance = (0.22 + seededUnit(`${seedBase}:d`) * 0.30) * blurRadiusMeters;
+  return offsetCoord(realCoord, Math.cos(angle) * distance, Math.sin(angle) * distance);
+}
+
+/**
+ * Local preview helper for map rendering (shows user where their privacy bubble sits).
+ * NEVER use this for outbound network publishing; use `resolvePublishableLocation`.
  */
 export function resolveVisibleLocation(
   realCoord: LatLng,
   settings: PrivacySettings,
-  friendId?: string,
+  _friendId?: string,
   nowMs: number = Date.now(),
 ): ResolvedLocation {
-  const mode = getEffectivePrivacyMode(settings, friendId, nowMs);
+  const mode = getEffectivePrivacyMode(settings, undefined, nowMs);
 
   if (mode === 'frozen') {
     return {
@@ -65,16 +117,9 @@ export function resolveVisibleLocation(
   }
 
   if (mode === 'blurred') {
-    const bucket = Math.floor(nowMs / (5 * 60 * 1000));
-    const seedBase = `${friendId ?? 'global'}:${bucket}`;
-    const angle = seededUnit(`${seedBase}:a`) * Math.PI * 2;
-    const distance =
-      (0.18 + seededUnit(`${seedBase}:d`) * 0.34) * settings.blurRadiusMeters;
-    const east = Math.cos(angle) * distance;
-    const north = Math.sin(angle) * distance;
     return {
       mode: 'blurred',
-      coord: offsetCoord(realCoord, east, north),
+      coord: computeBlurredCoord(realCoord, settings.blurRadiusMeters, nowMs, 'room'),
       blurRadiusMeters: settings.blurRadiusMeters,
       isFrozen: false,
     };
@@ -88,6 +133,116 @@ export function resolveVisibleLocation(
   };
 }
 
+/**
+ * Mandatory outbound privacy gate before coordinates leave the device.
+ * - `shareStatus === 'off'`: refuses to publish coordinates (`canPublishCoord: false`).
+ * - `frozen` without `frozenCoord`: refuses to leak real coordinates (`canPublishCoord: false`).
+ * - `blurred`: applies per-session random coarse offset.
+ * - `precise`: publishes exact coordinate.
+ */
+export function resolvePublishableLocation(
+  realCoord: LatLng,
+  settings: PrivacySettings,
+  nowMs: number = Date.now(),
+): PublishablePrivacyResult {
+  if (settings.shareStatus === 'off') {
+    return {
+      canPublishCoord: false,
+      shareStatus: 'off',
+      mode: settings.globalMode,
+      coord: null,
+      blurRadiusMeters: 0,
+      isFrozen: false,
+    };
+  }
+
+  const mode = getEffectivePrivacyMode(settings, undefined, nowMs);
+
+  if (mode === 'frozen') {
+    if (!settings.frozenCoord) {
+      return {
+        canPublishCoord: false,
+        shareStatus: 'frozen',
+        mode: 'frozen',
+        coord: null,
+        blurRadiusMeters: 0,
+        isFrozen: true,
+      };
+    }
+    return {
+      canPublishCoord: true,
+      shareStatus: 'frozen',
+      mode: 'frozen',
+      coord: settings.frozenCoord,
+      blurRadiusMeters: 0,
+      isFrozen: true,
+    };
+  }
+
+  if (mode === 'blurred') {
+    return {
+      canPublishCoord: true,
+      shareStatus: 'blurred',
+      mode: 'blurred',
+      coord: computeBlurredCoord(realCoord, settings.blurRadiusMeters, nowMs, 'room'),
+      blurRadiusMeters: settings.blurRadiusMeters,
+      isFrozen: false,
+    };
+  }
+
+  return {
+    canPublishCoord: true,
+    shareStatus: 'precise',
+    mode: 'precise',
+    coord: realCoord,
+    blurRadiusMeters: 0,
+    isFrozen: false,
+  };
+}
+
+/**
+ * Privacy gate for photo moments: defaults to city-level when `includeLocation` is false,
+ * and always enforces active room sharing/ghost mode.
+ */
+export function sanitizePhotoLocation(
+  realCoord: LatLng,
+  placeName: string,
+  cityCenter: LatLng,
+  cityName: string,
+  privacy: PrivacySettings,
+  includeLocation: boolean,
+  nowMs: number = Date.now(),
+): { coord: LatLng; placeName: string; isCoarse: boolean } {
+  const coarseName = cityName ? `${cityName}（城市级）` : '未附带精确位置';
+  if (!includeLocation || privacy.shareStatus === 'off') {
+    return { coord: cityCenter, placeName: coarseName, isCoarse: true };
+  }
+
+  const resolved = resolvePublishableLocation(realCoord, privacy, nowMs);
+  if (!resolved.canPublishCoord || !resolved.coord) {
+    return { coord: cityCenter, placeName: coarseName, isCoarse: true };
+  }
+  if (resolved.mode === 'blurred') {
+    return {
+      coord: resolved.coord,
+      placeName: cityName ? `${cityName}附近` : '附近区域',
+      isCoarse: true,
+    };
+  }
+  if (resolved.mode === 'frozen') {
+    return {
+      coord: resolved.coord,
+      placeName: '已冻结区域',
+      isCoarse: true,
+    };
+  }
+  return {
+    coord: resolved.coord,
+    placeName: placeName || cityName || '当前位置',
+    isCoarse: false,
+  };
+}
+
 export const PRIVACY_MODE_META: Record<
   PrivacyMode,
   { label: string; shortLabel: string; desc: string; color: string; emoji: string }
@@ -95,14 +250,14 @@ export const PRIVACY_MODE_META: Record<
   precise: {
     label: '精确位置',
     shortLabel: '精确',
-    desc: '好友可以实时看到你的精确位置与移动状态',
+    desc: '房间成员可以实时看到你的精确位置与移动状态',
     color: '#22c55e',
     emoji: '🟢',
   },
   blurred: {
     label: '模糊范围',
     shortLabel: '模糊',
-    desc: '只展示你所在的大致圆形区域，隐藏真实坐标',
+    desc: '只展示大致圆形区域（本次会话随机偏移），隐藏真实坐标与速度',
     color: '#f59e0b',
     emoji: '🟡',
   },
@@ -115,7 +270,22 @@ export const PRIVACY_MODE_META: Record<
   },
 };
 
+export const SHARE_STATUS_META: Record<
+  ShareStatus,
+  { label: string; shortLabel: string; desc: string; color: string; emoji: string }
+> = {
+  off: {
+    label: '暂停共享',
+    shortLabel: '已暂停',
+    desc: '停止向房间发送位置（同步暂停后台守护与精确随拍位置）',
+    color: '#94a3b8',
+    emoji: '🙈',
+  },
+  ...PRIVACY_MODE_META,
+};
+
 export const DEFAULT_PRIVACY_SETTINGS: PrivacySettings = {
+  shareStatus: 'off',
   globalMode: 'precise',
   blurRadiusMeters: 1000,
   frozenCoord: null,

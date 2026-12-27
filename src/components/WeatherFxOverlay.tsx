@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { WeatherInfo } from '../types';
+import { usePrefersReducedMotion } from '../utils/reducedMotion';
 
 interface WeatherFxOverlayProps {
   weather: WeatherInfo | null;
@@ -59,7 +60,8 @@ interface Star {
 
 export function WeatherFxOverlay({ weather, enabled }: WeatherFxOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const kind: FxKind = enabled ? classifyWeatherFx(weather) : 'none';
+  const reducedMotion = usePrefersReducedMotion();
+  const kind: FxKind = enabled && !reducedMotion ? classifyWeatherFx(weather) : 'none';
 
   useEffect(() => {
     const canvas = canvasRef.current;

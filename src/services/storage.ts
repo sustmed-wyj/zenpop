@@ -17,7 +17,7 @@ export async function loadJson<T>(key: string, fallback: T): Promise<T> {
   }
 }
 
-export async function saveJson<T>(key: string, value: T): Promise<void> {
+export async function saveJson<T>(key: string, value: T): Promise<boolean> {
   try {
     const raw = JSON.stringify(value);
     if (Capacitor.isNativePlatform()) {
@@ -25,7 +25,9 @@ export async function saveJson<T>(key: string, value: T): Promise<void> {
     } else if (typeof localStorage !== 'undefined') {
       localStorage.setItem(key, raw);
     }
+    return true;
   } catch {
-    // Ignore quota or storage errors
+    // Signal failure to caller instead of silently dropping data
+    return false;
   }
 }

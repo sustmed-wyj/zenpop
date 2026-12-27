@@ -40,8 +40,29 @@ export function pickNearestCountdown(
   return best;
 }
 
+function mergeTombstones(
+  a?: Record<string, number>,
+  b?: Record<string, number>,
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (a) {
+    for (const [k, v] of Object.entries(a)) {
+      if (typeof v === 'number' && Number.isFinite(v)) out[k] = v;
+    }
+  }
+  if (b) {
+    for (const [k, v] of Object.entries(b)) {
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        out[k] = Math.max(out[k] ?? 0, v);
+      }
+    }
+  }
+  return out;
+}
+
 /**
- * Merges local and remote CoupleRoomState idempotently so neither device loses memories.
+ * Merges local and remote CoupleRoomState idempotently with tombstone deletion
+ * so deleted countdowns or bump memories never resurrect after offline/out-of-order sync.
  */
 export function mergeCoupleRoomState(
   local: CoupleRoomState,
@@ -52,16 +73,29 @@ export function mergeCoupleRoomState(
       ? remote.anniversaryDate ?? local.anniversaryDate
       : local.anniversaryDate ?? remote.anniversaryDate;
 
+  const deletedCountdownIds = mergeTombstones(
+    local.deletedCountdownIds,
+    remote.deletedCountdownIds,
+  );
+  const deletedBumpIds = mergeTombstones(
+    local.deletedBumpIds,
+    remote.deletedBumpIds,
+  );
+
   const countdownMap = new Map(local.countdowns.map((c) => [c.id, c]));
   for (const rc of remote.countdowns) {
     countdownMap.set(rc.id, rc);
   }
+  const countdowns = Array.from(countdownMap.values()).filter(
+    (c) => !(c.id in deletedCountdownIds),
+  );
 
   const bumpMap = new Map(local.bumpMemories.map((b) => [b.id, b]));
   for (const rb of remote.bumpMemories) {
     bumpMap.set(rb.id, rb);
   }
   const bumpMemories = Array.from(bumpMap.values())
+    .filter((b) => !(b.id in deletedBumpIds))
     .sort((a, b) => b.timestampMs - a.timestampMs)
     .slice(0, 40);
 
@@ -90,10 +124,13 @@ export function mergeCoupleRoomState(
 
   return {
     anniversaryDate: newerAnniversary,
-    countdowns: Array.from(countdownMap.values()),
+    countdowns,
     bumpMemories,
     hangoutHistory,
     visitedCities: Array.from(cityMap.values()),
+    deletedCountdownIds,
+    deletedBumpIds,
+    version: Math.max(local.version ?? 0, remote.version ?? 0),
     updatedAtMs: Math.max(local.updatedAtMs, remote.updatedAtMs),
   };
 }

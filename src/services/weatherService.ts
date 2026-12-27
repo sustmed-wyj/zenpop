@@ -109,23 +109,33 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 5500): Promise<unkn
   }
 }
 
+/** Coarsen coordinates to 1 decimal place (~11 km city grid) so weather queries never leak exact location. */
+export function coarsenWeatherCoord(coord: LatLng): LatLng {
+  return {
+    lat: Number(coord.lat.toFixed(1)),
+    lng: Number(coord.lng.toFixed(1)),
+  };
+}
+
 /**
  * Fetches live local weather with dual free zero-key providers:
  * 1. Open-Meteo (primary, fast & accurate)
  * 2. wttr.in (automatic fallback if rate-limited or blocked)
+ * Always rounds coordinates to city-level (1 decimal, ~11 km) before sending externally.
  * Caches results in memory + localStorage for 20 minutes.
  */
 export async function fetchLiveWeather(coord: LatLng): Promise<WeatherInfo | null> {
-  const key = `${coord.lat.toFixed(2)},${coord.lng.toFixed(2)}`;
+  const coarse = coarsenWeatherCoord(coord);
+  const key = `${coarse.lat.toFixed(1)},${coarse.lng.toFixed(1)}`;
   const cached = readCached(key);
   if (cached) return cached;
 
   const h = new Date().getHours();
   const isLocalDay = h >= 6 && h < 19;
 
-  // Provider 1: Open-Meteo
+  // Provider 1: Open-Meteo (city-grid rounded coordinate only)
   const omData = (await fetchJsonWithTimeout(
-    `https://api.open-meteo.com/v1/forecast?latitude=${coord.lat.toFixed(4)}&longitude=${coord.lng.toFixed(4)}&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m&timezone=auto`,
+    `https://api.open-meteo.com/v1/forecast?latitude=${coarse.lat.toFixed(1)}&longitude=${coarse.lng.toFixed(1)}&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m&timezone=auto`,
   )) as {
     current?: {
       temperature_2m?: number;
@@ -156,9 +166,9 @@ export async function fetchLiveWeather(coord: LatLng): Promise<WeatherInfo | nul
     return info;
   }
 
-  // Provider 2: wttr.in fallback
+  // Provider 2: wttr.in fallback (city-grid rounded coordinate only)
   const wttr = (await fetchJsonWithTimeout(
-    `https://wttr.in/${coord.lat.toFixed(2)},${coord.lng.toFixed(2)}?format=j1`,
+    `https://wttr.in/${coarse.lat.toFixed(1)},${coarse.lng.toFixed(1)}?format=j1`,
   )) as {
     current_condition?: Array<{
       temp_C?: string;

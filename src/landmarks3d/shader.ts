@@ -60,6 +60,10 @@ export const ARCH_SOLID_FS = `
   uniform vec3 u_matLouver;
   uniform vec3 u_matSkylight;
   uniform vec3 u_matPlinth;
+  uniform vec3 u_matTerracotta;
+  uniform vec3 u_matGlazedGold;
+  uniform vec3 u_matCobaltTile;
+  uniform vec3 u_matRosePearl;
 
   varying vec3 v_localPos;
   varying vec3 v_normal;
@@ -75,21 +79,21 @@ export const ARCH_SOLID_FS = `
   }
 
   // Exact inverse of .zen-map-dark CSS filter:
-  // invert(0.92) hue-rotate(195deg) saturate(1.15) brightness(0.86) contrast(1.06)
+  // invert(0.93) hue-rotate(198deg) saturate(0.34) brightness(0.82) contrast(1.08)
   vec3 undoDarkMapCssFilter(vec3 target) {
-    vec3 c = (target - 0.5) / 1.06 + 0.5;
-    c = c / 0.86;
+    vec3 c = (target - 0.5) / 1.08 + 0.5;
+    c = c / 0.82;
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    c = mix(vec3(l), c, 1.0 / 1.15);
-    float cosA = -0.9659258;
-    float sinA = 0.2588190;
+    c = mix(vec3(l), c, 1.0 / 0.34);
+    float cosA = -0.9510565;
+    float sinA = 0.3090170;
     mat3 hueInv = mat3(
       0.213 + cosA * 0.787 - sinA * 0.213, 0.213 - cosA * 0.213 + sinA * 0.143, 0.213 - cosA * 0.213 - sinA * 0.787,
       0.715 - cosA * 0.715 - sinA * 0.715, 0.715 + cosA * 0.285 + sinA * 0.140, 0.715 - cosA * 0.715 + sinA * 0.715,
       0.072 - cosA * 0.072 + sinA * 0.928, 0.072 - cosA * 0.072 - sinA * 0.283, 0.072 + cosA * 0.928 + sinA * 0.072
     );
     c = hueInv * c;
-    c = (0.92 - c) / 0.84;
+    c = (0.93 - c) / 0.86;
     return clamp(c, 0.0, 1.0);
   }
 
@@ -115,6 +119,9 @@ export const ARCH_SOLID_FS = `
     float isSteel = 0.0;
     float isLouver = 0.0;
     float isSkylight = 0.0;
+    float isTileRoof = 0.0;
+    float isTerracotta = 0.0;
+    float isRosePearl = 0.0;
 
     if (v_matId < 0.5) {
       baseColor = u_matGlass;
@@ -138,9 +145,25 @@ export const ARCH_SOLID_FS = `
       baseColor = u_matSkylight;
       roughness = 0.22;
       isSkylight = 1.0;
-    } else {
+    } else if (v_matId < 6.5) {
       baseColor = u_matPlinth;
       roughness = 0.88;
+    } else if (v_matId < 7.5) {
+      baseColor = u_matTerracotta;
+      roughness = 0.78;
+      isTerracotta = 1.0;
+    } else if (v_matId < 8.5) {
+      baseColor = u_matGlazedGold;
+      roughness = 0.38;
+      isTileRoof = 1.0;
+    } else if (v_matId < 9.5) {
+      baseColor = u_matCobaltTile;
+      roughness = 0.34;
+      isTileRoof = 1.0;
+    } else {
+      baseColor = u_matRosePearl;
+      roughness = 0.30;
+      isRosePearl = 1.0;
     }
 
     // Subtle procedural variation per facade / floor (never blotchy oil paint!)
@@ -175,8 +198,8 @@ export const ARCH_SOLID_FS = `
       if (u_nightWindowStrength > 0.01) {
         float litMask = step(0.68, stripRand * 0.65 + cellRand * 0.45);
         float windowInterior = (1.0 - spandrel) * smoothstep(0.08, 0.22, fx) * smoothstep(0.92, 0.78, fx) * smoothstep(0.10, 0.24, fy);
-        // Observation deck (Free Sky, 522..563m) receives a quiet continuous warm gallery glow
-        float isGallery = smoothstep(518.0, 525.0, v_localPos.z) * (1.0 - smoothstep(558.0, 566.0, v_localPos.z));
+        // Sky-deck / observation gallery band receives a quiet continuous warm glow on supertalls
+        float isGallery = smoothstep(0.86, 0.885, hNorm) * (1.0 - smoothstep(0.93, 0.955, hNorm));
         float galleryBand = isGallery * 0.68 * windowInterior;
         float officeBand = litMask * windowInterior * (0.35 + 0.65 * cellRand);
         vec3 warmIvory = mix(vec3(0.98, 0.87, 0.68), vec3(0.99, 0.94, 0.84), cellRand);
@@ -190,10 +213,12 @@ export const ARCH_SOLID_FS = `
       baseColor *= louverStripe;
     }
 
-    // Satin brushed 316L stainless-steel micro-sheen (subtle vertical grain)
+    // Satin brushed 316L stainless-steel micro-sheen (subtle vertical grain + chamfer edge highlight)
     if (isSteel > 0.5) {
       float brushGrain = 0.965 + 0.035 * sin(v_uv.x * 2.2 + v_facadePhase * 17.0);
       baseColor *= brushGrain;
+      float edgeGlint = fresnel * 0.24 * (0.35 + 0.65 * diffuseTerm);
+      baseColor = mix(baseColor, mix(u_sunColor, vec3(0.98), 0.45), edgeGlint);
     }
 
     // Subtle skylight roof pane grid
@@ -214,14 +239,35 @@ export const ARCH_SOLID_FS = `
     vec3 ambientTerm = baseColor * shadowFill * u_ambientStrength * (0.76 + 0.34 * shadowFactor);
     vec3 keyTerm = baseColor * u_sunColor * wrapDiffuse * u_keyStrength;
 
-    // Gentle sky-dome Fresnel reflection on glass and satin steel
-    float reflStrength = (isGlass * 0.42 + isSkylight * 0.44 + isSteel * 0.24) * fresnel;
+    // Subtle heritage brick / plaster horizontal course bands
+    if (isTerracotta > 0.5 && abs(N.z) < 0.75) {
+      float course = 0.93 + 0.07 * sin(v_uv.y * 1.9 + v_facadePhase * 12.0);
+      baseColor *= course;
+    }
+
+    // Subtle glazed imperial roof tile flutes
+    if (isTileRoof > 0.5) {
+      float tileRib = 0.89 + 0.11 * sin(v_uv.x * 2.4 + v_facadePhase * 9.0);
+      baseColor *= tileRib;
+    }
+
+    // Satin anodized rose-pearl architectural shell (e.g. Oriental Pearl spheres)
+    if (isRosePearl > 0.5) {
+      float pearlSheen = fresnel * 0.34 * (0.4 + 0.6 * diffuseTerm);
+      baseColor = mix(baseColor, mix(u_sunColor, vec3(0.99, 0.95, 0.96), 0.55), pearlSheen);
+      if (u_nightWindowStrength > 0.01) {
+        emissiveNight += vec3(0.98, 0.84, 0.88) * u_nightWindowStrength * 0.18;
+      }
+    }
+
+    // Gentle sky-dome Fresnel reflection on glass, satin steel, glazed tile & rose-pearl shells
+    float reflStrength = (isGlass * 0.42 + isSkylight * 0.44 + isSteel * 0.24 + isTileRoof * 0.18 + isRosePearl * 0.28) * fresnel;
     vec3 reflectionTerm = mix(u_skyColor, u_sunColor, diffuseTerm * 0.35) * reflStrength;
 
     // Soft restrained specular highlight (architectural brushed steel / low-iron glass)
     float specPower = mix(28.0, 12.0, roughness);
     float specRaw = pow(max(dot(N, H), 0.0), specPower);
-    float specMask = isGlass * 0.85 + isSkylight * 0.9 + isSteel * 0.74 + (1.0 - isGlass - isSteel - isSkylight) * 0.12;
+    float specMask = isGlass * 0.85 + isSkylight * 0.9 + isSteel * 0.74 + isTileRoof * 0.52 + isRosePearl * 0.66 + (1.0 - isGlass - isSteel - isSkylight - isTileRoof - isRosePearl) * 0.12;
     vec3 specTerm = u_sunColor * specRaw * specMask * u_specularStrength * (0.45 + 0.55 * diffuseTerm);
 
     // Subtle vertical Impressionist atmospheric gradient (base slightly grounded, crown kissed by sky light)
@@ -274,19 +320,19 @@ export const ARCH_SHADOW_FS = `
   varying vec2 v_uv;
 
   vec3 undoDarkMapCssFilter(vec3 target) {
-    vec3 c = (target - 0.5) / 1.06 + 0.5;
-    c = c / 0.86;
+    vec3 c = (target - 0.5) / 1.08 + 0.5;
+    c = c / 0.82;
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    c = mix(vec3(l), c, 1.0 / 1.15);
-    float cosA = -0.9659258;
-    float sinA = 0.2588190;
+    c = mix(vec3(l), c, 1.0 / 0.34);
+    float cosA = -0.9510565;
+    float sinA = 0.3090170;
     mat3 hueInv = mat3(
       0.213 + cosA * 0.787 - sinA * 0.213, 0.213 - cosA * 0.213 + sinA * 0.143, 0.213 - cosA * 0.213 - sinA * 0.787,
       0.715 - cosA * 0.715 - sinA * 0.715, 0.715 + cosA * 0.285 + sinA * 0.140, 0.715 - cosA * 0.715 + sinA * 0.715,
       0.072 - cosA * 0.072 + sinA * 0.928, 0.072 - cosA * 0.072 - sinA * 0.283, 0.072 + cosA * 0.928 + sinA * 0.072
     );
     c = hueInv * c;
-    c = (0.92 - c) / 0.84;
+    c = (0.93 - c) / 0.86;
     return clamp(c, 0.0, 1.0);
   }
 

@@ -9,25 +9,28 @@ import {
   Navigation,
   Settings,
   Shield,
+  Shirt,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import type {
   CityPreset,
+  ConnectionState,
   FogStats,
   MapStyleId,
-  PrivacyMode,
+  ShareStatus,
   SyncConfig,
   UserState,
   WeatherInfo,
 } from '../types';
-import { PRIVACY_MODE_META } from '../utils/privacy';
+import { SHARE_STATUS_META } from '../utils/privacy';
 import { formatDuration, formatSpeedLabel } from '../utils/coordTransform';
 
 interface TopHudProps {
   city: CityPreset;
   user: UserState;
-  privacyMode: PrivacyMode;
+  shareStatus: ShareStatus;
+  connectionState: ConnectionState;
   fogEnabled: boolean;
   fogStats: FogStats;
   mapStyle: MapStyleId;
@@ -48,6 +51,7 @@ interface TopHudProps {
   onCycleMapStyle: () => void;
   onTogglePitch3d: () => void;
   onToggleSound: () => void;
+  onOpenWardrobe: () => void;
   onOpenSettings: () => void;
   onOpenTimeline: () => void;
   onWeatherTap: () => void;
@@ -63,7 +67,8 @@ const MAP_STYLE_LABELS: Record<MapStyleId, { name: string; emoji: string }> = {
 export const TopHud: React.FC<TopHudProps> = ({
   city,
   user,
-  privacyMode,
+  shareStatus,
+  connectionState,
   fogEnabled,
   fogStats,
   mapStyle,
@@ -84,25 +89,46 @@ export const TopHud: React.FC<TopHudProps> = ({
   onCycleMapStyle,
   onTogglePitch3d,
   onToggleSound,
+  onOpenWardrobe,
   onOpenSettings,
   onOpenTimeline,
   onWeatherTap,
 }) => {
-  const privacyMeta = PRIVACY_MODE_META[privacyMode];
+  const privacyMeta = SHARE_STATUS_META[shareStatus];
   const speedInfo = formatSpeedLabel(user.speedKmh);
   const styleMeta = MAP_STYLE_LABELS[mapStyle];
+  const inRoom =
+    syncConfig.enabled && syncConfig.transport !== 'off' && syncConfig.roomCode.trim().length > 0;
+  const connDotColor =
+    connectionState === 'connected'
+      ? 'bg-emerald-500 animate-pulse'
+      : connectionState === 'connecting' || connectionState === 'reconnecting'
+        ? 'bg-amber-400 animate-pulse'
+        : 'bg-rose-400';
+  const connLabel =
+    connectionState === 'connected'
+      ? `${realFriendCount}人在线`
+      : connectionState === 'connecting'
+        ? '连接中'
+        : connectionState === 'reconnecting'
+          ? '重连中'
+          : connectionState === 'offline'
+            ? '离线'
+            : connectionState === 'error'
+              ? '连接失败'
+              : '未连接';
 
   return (
     <div className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-start justify-between gap-2 px-3 pt-safe">
       {/* Left clickable profile + live status pill */}
-      <div className="pointer-events-auto flex flex-col gap-2">
+      <div className="pointer-events-auto flex flex-col gap-1.5">
         <button
           onClick={onOpenProfile}
           title="点击修改昵称与照片头像"
-          className="glass-pill flex items-center gap-2 rounded-full px-2.5 py-1.5 text-left transition hover:scale-[1.02] active:scale-95"
+          className="aa-hud-pill flex items-center gap-2 rounded-full px-2.5 py-1.5 text-left hover:scale-[1.015] active:scale-95"
         >
           <span
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full p-[2px] shadow-md"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full p-[2px] shadow-sm"
             style={{
               background: `linear-gradient(135deg, ${user.colorFrom}, ${user.colorTo})`,
             }}
@@ -115,33 +141,33 @@ export const TopHud: React.FC<TopHudProps> = ({
               )}
             </span>
           </span>
-          <div className="leading-tight pr-1">
+          <div className="pr-1 leading-tight">
             <div className="flex items-center gap-1.5">
-              <span className="max-w-20 truncate text-sm font-extrabold tracking-tight text-white">
+              <span className="max-w-20 truncate text-sm font-extrabold tracking-tight">
                 {user.name || 'ZenPop'}
               </span>
-              <span className="rounded-full bg-white/15 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-100">
+              <span className="aa-hud-chip-subtle rounded-full px-1.5 py-0.5 text-[10px] font-semibold">
                 {city.name}
               </span>
             </div>
-            <div className="flex items-center gap-1 text-[10px] text-slate-300">
+            <div className="aa-hud-muted flex items-center gap-1 text-[10px] tabular-nums">
               {user.gpsStatus === 'real' ? (
                 <>
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
                   <span>真实 GPS</span>
                 </>
               ) : isSimWalk ? (
                 <>
-                  <Navigation className="h-2.5 w-2.5 text-sky-400" />
-                  <span className="text-sky-300">漫游中</span>
+                  <Navigation className="h-2.5 w-2.5 text-sky-500" />
+                  <span className="font-semibold text-sky-500">漫游中</span>
                 </>
               ) : (
                 <>
-                  <MapPin className="h-2.5 w-2.5 text-amber-300" />
+                  <MapPin className="h-2.5 w-2.5 text-amber-500" />
                   <span>演示</span>
                 </>
               )}
-              <span className="text-slate-500">·</span>
+              <span className="opacity-45">·</span>
               <span>
                 {user.placeName && user.placeName !== '实时在线'
                   ? `${user.placeEmoji} ${user.placeName}`
@@ -149,13 +175,13 @@ export const TopHud: React.FC<TopHudProps> = ({
               </span>
               {user.battery !== null && (
                 <>
-                  <span className="text-slate-500">·</span>
+                  <span className="opacity-45">·</span>
                   <span className="flex items-center gap-0.5">
                     {user.isCharging ? (
-                      <BatteryCharging className="h-3 w-3 text-emerald-400" />
+                      <BatteryCharging className="h-3 w-3 text-emerald-500" />
                     ) : (
                       <Battery
-                        className={`h-3 w-3 ${user.battery <= 20 ? 'text-rose-400' : 'text-slate-300'}`}
+                        className={`h-3 w-3 ${user.battery <= 20 ? 'text-rose-500' : 'opacity-70'}`}
                       />
                     )}
                     {user.battery}%
@@ -171,17 +197,17 @@ export const TopHud: React.FC<TopHudProps> = ({
           {weather && (
             <button
               onClick={onWeatherTap}
-              className="glass-pill flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold text-white transition hover:scale-105"
+              className="aa-hud-pill flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold tabular-nums hover:scale-[1.03]"
             >
               <span>{weather.emoji}</span>
               <span>{weather.tempC}°C</span>
-              <span className="text-[10px] font-medium text-slate-300">{weather.label}</span>
+              <span className="aa-hud-muted text-[10px] font-medium">{weather.label}</span>
             </button>
           )}
           {daysTogether !== null && (
             <button
               onClick={onOpenTimeline}
-              className="glass-pill flex items-center gap-1 rounded-full border-pink-400/50 bg-pink-500/20 px-2.5 py-1 text-[11px] font-bold text-pink-100 transition hover:scale-105"
+              className="aa-hud-pill flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold tabular-nums hover:scale-[1.03]"
             >
               <span>💕</span>
               <span>第 {daysTogether} 天</span>
@@ -190,7 +216,7 @@ export const TopHud: React.FC<TopHudProps> = ({
           {nearestCountdown && (
             <button
               onClick={onOpenTimeline}
-              className="glass-pill flex items-center gap-1 rounded-full border-amber-400/50 bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold text-amber-100 transition hover:scale-105"
+              className="aa-hud-pill flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold tabular-nums hover:scale-[1.03]"
             >
               <span>{nearestCountdown.emoji}</span>
               <span>
@@ -200,7 +226,7 @@ export const TopHud: React.FC<TopHudProps> = ({
             </button>
           )}
           {activeHangout && (
-            <div className="glass-pill flex items-center gap-1 rounded-full border-orange-400/70 bg-gradient-to-r from-orange-500/35 to-rose-500/35 px-2.5 py-1 text-[11px] font-black text-amber-100 shadow-lg">
+            <div className="aa-hud-pill flex items-center gap-1 rounded-full border-amber-400/50 px-2.5 py-1 text-[11px] font-bold tabular-nums shadow-sm">
               <span>🔥</span>
               <span>
                 与 {activeHangout.friendName} 同框{' '}
@@ -208,39 +234,47 @@ export const TopHud: React.FC<TopHudProps> = ({
               </span>
             </div>
           )}
-          {syncConfig.enabled && syncConfig.transport !== 'off' && syncConfig.roomCode.trim() && (
+          {inRoom && (
             <button
               onClick={onOpenSettings}
-              className="glass-pill flex items-center gap-1.5 rounded-full border-emerald-400/50 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-100 transition hover:scale-105"
+              className="aa-hud-pill flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums hover:scale-[1.03]"
             >
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span className={`h-1.5 w-1.5 rounded-full ${connDotColor}`} />
               <span>
-                {syncConfig.transport === 'local-room' ? '双窗联机' : '云端房间'}{' '}
-                {syncConfig.roomCode.trim()} · {realFriendCount}人在线
+                {syncConfig.transport === 'local-room' ? '双窗' : '房间'}{' '}
+                {syncConfig.roomCode.trim()} · {connLabel}
               </span>
             </button>
           )}
-          {bgActive && (
+          {bgActive && shareStatus !== 'off' && (
             <button
               onClick={onOpenSettings}
-              className="glass-pill flex items-center gap-1 rounded-full border-sky-400/50 bg-sky-500/20 px-2.5 py-1 text-[11px] font-semibold text-sky-100"
+              className="aa-hud-pill flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold"
             >
-              <Shield className="h-3 w-3 text-sky-300" />
+              <Shield className="h-3 w-3 text-sky-500" />
               <span>后台守护中</span>
             </button>
           )}
-          {privacyMode !== 'precise' && (
+          {inRoom && shareStatus === 'off' ? (
             <button
               onClick={onOpenPrivacy}
-              className="glass-pill flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold text-white transition hover:scale-105 active:scale-95"
+              className="aa-hud-pill flex items-center gap-1.5 rounded-full border-slate-400/60 px-2.5 py-1 text-[11px] font-semibold hover:scale-[1.03] active:scale-95"
+            >
+              <span>🙈</span>
+              <span>已暂停共享 · 点此开启</span>
+            </button>
+          ) : shareStatus !== 'precise' && shareStatus !== 'off' ? (
+            <button
+              onClick={onOpenPrivacy}
+              className="aa-hud-pill flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold hover:scale-[1.03] active:scale-95"
               style={{ borderColor: `${privacyMeta.color}88` }}
             >
               <span>{privacyMeta.emoji}</span>
               <span>幽灵：{privacyMeta.shortLabel}</span>
             </button>
-          )}
+          ) : null}
           {fogEnabled && (
-            <div className="glass-pill flex items-center gap-1.5 rounded-full border-indigo-400/50 px-2.5 py-1 text-[11px] font-semibold text-indigo-100">
+            <div className="aa-hud-pill aa-hud-active flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums">
               <span>🌫️</span>
               <span>
                 已探索 {fogStats.areaKm2.toFixed(2)} km² ({fogStats.cityPercent}%)
@@ -251,23 +285,19 @@ export const TopHud: React.FC<TopHudProps> = ({
       </div>
 
       {/* Right Circular Action Buttons */}
-      <div className="pointer-events-auto flex flex-col items-end gap-2">
+      <div className="pointer-events-auto flex flex-col items-end gap-1.5">
         <div className="flex items-center gap-1.5">
           <button
             onClick={onOpenPrivacy}
-            title="隐私幽灵模式"
-            className="glass-pill relative flex h-10 w-10 items-center justify-center rounded-full text-white transition hover:scale-105 active:scale-95"
+            title="位置共享与隐私模式"
+            className="aa-hud-pill relative flex h-9 w-9 items-center justify-center rounded-full hover:scale-105 active:scale-95"
             style={{
-              borderColor: privacyMode === 'precise' ? undefined : `${privacyMeta.color}aa`,
-              background:
-                privacyMode === 'precise'
-                  ? undefined
-                  : `${privacyMeta.color}30`,
+              borderColor: shareStatus === 'precise' ? undefined : `${privacyMeta.color}aa`,
             }}
           >
-            <Ghost className="h-5 w-5" style={{ color: privacyMode === 'precise' ? '#e2e8f0' : privacyMeta.color }} />
+            <Ghost className="h-[18px] w-[18px]" style={{ color: shareStatus === 'precise' ? undefined : privacyMeta.color }} />
             <span
-              className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-slate-900"
+              className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-white dark:border-slate-900"
               style={{ backgroundColor: privacyMeta.color }}
             />
           </button>
@@ -275,21 +305,28 @@ export const TopHud: React.FC<TopHudProps> = ({
           <button
             onClick={onToggleFog}
             title="足迹迷雾"
-            className={`glass-pill flex h-10 w-10 items-center justify-center rounded-full transition hover:scale-105 active:scale-95 ${
-              fogEnabled
-                ? 'border-indigo-400/80 bg-indigo-500/40 text-indigo-100'
-                : 'text-slate-100'
+            className={`aa-hud-pill flex h-9 w-9 items-center justify-center rounded-full hover:scale-105 active:scale-95 ${
+              fogEnabled ? 'aa-hud-active' : ''
             }`}
           >
-            <CloudFog className="h-5 w-5" />
+            <CloudFog className="h-[18px] w-[18px]" />
+          </button>
+
+          <button
+            onClick={onOpenWardrobe}
+            title="装扮、残影皮肤与 3D 地标"
+            aria-label="装扮与氛围特效"
+            className="aa-hud-pill flex h-9 w-9 items-center justify-center rounded-full hover:scale-105 active:scale-95"
+          >
+            <Shirt className="h-[18px] w-[18px]" />
           </button>
 
           <button
             onClick={onOpenSettings}
             title="联机、后台保活与设置"
-            className="glass-pill flex h-10 w-10 items-center justify-center rounded-full text-slate-100 transition hover:scale-105 active:scale-95"
+            className="aa-hud-pill flex h-9 w-9 items-center justify-center rounded-full hover:scale-105 active:scale-95"
           >
-            <Settings className="h-5 w-5" />
+            <Settings className="h-[18px] w-[18px]" />
           </button>
         </div>
 
@@ -297,9 +334,9 @@ export const TopHud: React.FC<TopHudProps> = ({
           <button
             onClick={onCycleMapStyle}
             title="切换地图底图"
-            className="glass-pill flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:scale-105 active:scale-95"
+            className="aa-hud-pill flex h-8 items-center gap-1 rounded-full px-2.5 text-[11px] font-semibold hover:scale-105 active:scale-95"
           >
-            <Layers className="h-3.5 w-3.5 text-indigo-300" />
+            <Layers className="h-3.5 w-3.5 opacity-70" />
             <span>{styleMeta.emoji}</span>
             <span className="hidden sm:inline">{styleMeta.name}</span>
           </button>
@@ -307,8 +344,8 @@ export const TopHud: React.FC<TopHudProps> = ({
           <button
             onClick={onTogglePitch3d}
             title={pitch3d ? '切换为 2D 垂直俯视（精确对照建筑）' : '切换为 3D 倾斜视角'}
-            className={`glass-pill flex h-8 items-center justify-center rounded-full px-2.5 text-[11px] font-black transition hover:scale-105 active:scale-95 ${
-              pitch3d ? 'text-indigo-200' : 'border-emerald-400/70 bg-emerald-500/30 text-emerald-100'
+            className={`aa-hud-pill flex h-8 items-center justify-center rounded-full px-2.5 text-[11px] font-bold hover:scale-105 active:scale-95 ${
+              pitch3d ? '' : 'aa-hud-active'
             }`}
           >
             {pitch3d ? '3D' : '2D'}
@@ -317,12 +354,12 @@ export const TopHud: React.FC<TopHudProps> = ({
           <button
             onClick={onToggleSound}
             title={soundMuted ? '开启音效' : '静音'}
-            className="glass-pill flex h-8 w-8 items-center justify-center rounded-full text-slate-100 transition hover:scale-105 active:scale-95"
+            className="aa-hud-pill flex h-8 w-8 items-center justify-center rounded-full hover:scale-105 active:scale-95"
           >
             {soundMuted ? (
-              <VolumeX className="h-4 w-4 text-slate-400" />
+              <VolumeX className="h-4 w-4 opacity-50" />
             ) : (
-              <Volume2 className="h-4 w-4 text-emerald-300" />
+              <Volume2 className="h-4 w-4 text-emerald-500" />
             )}
           </button>
         </div>

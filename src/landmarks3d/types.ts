@@ -23,9 +23,20 @@ export const ARCH_MAT = {
   LOUVER: 4,      // Recessed dark slate-gray mechanical / refuge belt truss bands
   SKYLIGHT: 5,    // Soft sunlit atrium skylight glazing
   PLINTH: 6,      // Ground architectural plaza plinth
+  TERRACOTTA: 7,  // Muted heritage brick / vermilion architectural plaster
+  GLAZED_GOLD: 8, // Muted imperial ochre / bronze roof tile
+  COBALT_TILE: 9, // Muted mineral Prussian-cobalt glazed roof tile
+  ROSE_PEARL: 10, // Muted dusty-rose anodized aluminum / ceramic sphere shell
 } as const;
 
 export type ArchMatId = (typeof ARCH_MAT)[keyof typeof ARCH_MAT];
+
+export type ArchLandmarkCategory =
+  | 'supertall'
+  | 'tower'
+  | 'cultural'
+  | 'civic'
+  | 'university';
 
 /**
  * Interleaved vertex layout (11 floats per vertex):
@@ -55,6 +66,13 @@ export interface ArchitecturalAsset {
   bearingDeg: number;    // Real-world orientation rotation (clockwise from North)
   realHeightMeters: number;
   footprintRadiusMeters: number;
+  category?: ArchLandmarkCategory;
+  /** Gentle scale factor for shorter heritage/campus buildings (<150m) so they read well at city zoom */
+  miniatureScale?: number;
+  architectNote?: string;
+  paletteTint?: Partial<
+    Record<'glass' | 'steel' | 'stone' | 'terracotta' | 'rosePearl' | 'glazedGold' | 'cobaltTile', [number, number, number]>
+  >;
   buildLod: (tier: ArchLodTier) => ArchitecturalLodBundle;
 }
 

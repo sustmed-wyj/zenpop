@@ -1,4 +1,5 @@
 import type { TrailSkinId } from '../trails/types';
+import type { MotionSkinV4Id } from '../motionV4/types';
 
 export interface LatLng {
   lat: number;
@@ -7,15 +8,33 @@ export interface LatLng {
 
 export type PrivacyMode = 'precise' | 'blurred' | 'frozen';
 
+export type ShareStatus = 'off' | 'precise' | 'blurred' | 'frozen';
+
+export type LocationSource = 'gps' | 'manual' | 'demo';
+
+export type ConnectionState =
+  | 'idle'
+  | 'configuring'
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  | 'offline'
+  | 'error';
+
+export type MessageDeliveryStatus = 'pending' | 'sent' | 'failed';
+
 export type MapStyleId = 'amap-vivid' | 'amap-dark' | 'amap-satellite' | 'osm-global';
 
 export interface PrivacySettings {
+  /** Authoritative room-level sharing toggle; defaults to 'off' for safety */
+  shareStatus: ShareStatus;
   globalMode: PrivacyMode;
   blurRadiusMeters: 500 | 1000 | 2000;
   frozenCoord: LatLng | null;
   frozenAtMs: number | null;
   /** Optional auto-unfreeze timestamp; null means frozen until manually cleared */
   frozenUntilMs: number | null;
+  /** Deprecated: kept only for backward storage compatibility; room-level settings apply uniformly */
   perFriendOverrides: Record<string, PrivacyMode>;
 }
 
@@ -74,6 +93,7 @@ export interface Friend {
   moodSticker?: MoodStickerId;
   nowPlaying?: NowPlayingInfo | null;
   trailSkin?: TrailSkinId;
+  motionSkinV4?: MotionSkinV4Id;
   lastUpdatedMs: number;
   waypoints: LatLng[];
   waypointIndex: number;
@@ -85,6 +105,11 @@ export interface Friend {
   privacyMode?: PrivacyMode;
   blurRadiusMeters?: number;
   isOnline?: boolean;
+  capturedAtMs?: number | null;
+  presenceAtMs?: number;
+  shareStatus?: ShareStatus;
+  locationSource?: LocationSource;
+  accuracyMeters?: number | null;
 }
 
 export interface UserState {
@@ -103,6 +128,8 @@ export interface UserState {
   gpsStatus: 'locating' | 'real' | 'sim' | 'denied';
   accuracyMeters: number;
   lastUpdatedMs: number;
+  capturedAtMs: number | null;
+  locationSource: LocationSource;
   placeName: string;
   placeEmoji: string;
   stayStartMs: number;
@@ -111,6 +138,7 @@ export interface UserState {
   moodSticker?: MoodStickerId;
   nowPlaying?: NowPlayingInfo | null;
   trailSkin?: TrailSkinId;
+  motionSkinV4?: MotionSkinV4Id;
 }
 
 export interface FogCell {
@@ -219,6 +247,7 @@ export interface ChatMessage {
   audioUrl?: string | null;
   audioDurationSec?: number | null;
   createdAtMs: number;
+  deliveryStatus?: MessageDeliveryStatus;
 }
 
 export interface DailyInteractionStats {
@@ -350,5 +379,8 @@ export interface CoupleRoomState {
   bumpMemories: BumpMemory[];
   hangoutHistory: HangoutSession[];
   visitedCities: VisitedCityRecord[];
+  deletedCountdownIds?: Record<string, number>;
+  deletedBumpIds?: Record<string, number>;
+  version?: number;
   updatedAtMs: number;
 }

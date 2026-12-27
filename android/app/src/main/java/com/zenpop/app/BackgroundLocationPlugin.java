@@ -138,6 +138,7 @@ public class BackgroundLocationPlugin extends Plugin {
         intent.putExtra("emoji", call.getString("emoji", "😎"));
         intent.putExtra("colorFrom", call.getString("colorFrom", "#6366f1"));
         intent.putExtra("colorTo", call.getString("colorTo", "#ec4899"));
+        intent.putExtra("shareStatus", call.getString("shareStatus", "off"));
         intent.putExtra("privacyMode", call.getString("privacyMode", "precise"));
         intent.putExtra("blurRadiusMeters", call.getInt("blurRadiusMeters", 0));
         if (call.hasOption("frozenLat") && call.hasOption("frozenLng")) {

@@ -6,13 +6,22 @@ export type LandmarkKind = 'landmark' | 'university';
 export type LandmarkArtId =
   | 'oriental_pearl'
   | 'shanghai_tower'
+  | 'swfc'
+  | 'jinmao'
   | 'bund_clock'
   | 'canton_tower'
+  | 'gz_ctf'
+  | 'gz_ifc'
   | 'pingan_fc'
+  | 'kk100'
+  | 'shun_hing'
+  | 'sz_civic'
   | 'spring_bamboo'
   | 'forbidden_city'
   | 'temple_heaven'
   | 'birds_nest'
+  | 'cctv_hq'
+  | 'china_zun'
   | 'leifeng_pagoda'
   | 'ifs_panda'
   | 'hongya_cave'
@@ -284,6 +293,107 @@ export const MAP_LANDMARKS: MapLandmark[] = [
     tagline: '明清古厝 · 白墙黛瓦爱心树下的慢时光',
     accent: '#06b6d4',
   },
+
+  // === 9 Additional Iconic Skyline Landmarks (Batches 1–4, canonical WGS-84 verified) ===
+  {
+    id: 'lm-swfc',
+    name: '上海环球金融中心',
+    city: '上海',
+    kind: 'landmark',
+    artId: 'swfc',
+    // Source: Wikidata Q80852 (WGS-84; fixes ~525m GCJ-as-WGS error)
+    coord: { lat: 31.23667, lng: 121.50278 },
+    tagline: '陆家嘴三件套 · 492m 标志性梯形天门',
+    accent: '#3b82f6',
+  },
+  {
+    id: 'lm-jinmao',
+    name: '金茂大厦',
+    city: '上海',
+    kind: 'landmark',
+    artId: 'jinmao',
+    // Source: OSM way/376075961 (WGS-84; fixes ~467m GCJ-as-WGS error)
+    coord: { lat: 31.23725, lng: 121.50142 },
+    tagline: '420.5m 现代宝塔 · 八层收分钢铝韵律',
+    accent: '#64748b',
+  },
+  {
+    id: 'lm-kk100',
+    name: '京基100',
+    city: '深圳',
+    kind: 'landmark',
+    artId: 'kk100',
+    // Source: Wikidata Q1470046 (WGS-84; fixes ~208m offset)
+    coord: { lat: 22.54583, lng: 114.10156 },
+    tagline: '罗湖天际线 · 441.8m 流线喷泉穹顶',
+    accent: '#0ea5e9',
+  },
+  {
+    id: 'lm-shun-hing',
+    name: '地王大厦',
+    city: '深圳',
+    kind: 'landmark',
+    artId: 'shun_hing',
+    // Source: Wikipedia / Wikidata Shun Hing Square (WGS-84; fixes ~302m offset)
+    coord: { lat: 22.54528, lng: 114.10583 },
+    tagline: '384m 经典双塔尖 · 深圳速度历史符号',
+    accent: '#38bdf8',
+  },
+  {
+    id: 'lm-sz-civic',
+    name: '深圳市民中心',
+    city: '深圳',
+    kind: 'landmark',
+    artId: 'sz_civic',
+    // Source: Wikidata Q11059491 (WGS-84; fixes ~630m GCJ-as-WGS error)
+    coord: { lat: 22.54613, lng: 114.05449 },
+    tagline: '大鹏展翅 · 486m 跨度金色曲面巨顶',
+    accent: '#d97706',
+  },
+  {
+    id: 'lm-gz-ctf',
+    name: '广州周大福金融中心',
+    city: '广州',
+    kind: 'landmark',
+    artId: 'gz_ctf',
+    // Source: Wikidata Q168575 (WGS-84; fixes ~784m offset)
+    coord: { lat: 23.12028, lng: 113.32056 },
+    tagline: '广州东塔 · 530m 四段退台陶土立面',
+    accent: '#b45309',
+  },
+  {
+    id: 'lm-gz-ifc',
+    name: '广州国际金融中心',
+    city: '广州',
+    kind: 'landmark',
+    artId: 'gz_ifc',
+    // Source: Wikidata Q1043438 (WGS-84; fixes ~621m GCJ-as-WGS error)
+    coord: { lat: 23.12035, lng: 113.31808 },
+    tagline: '广州西塔 · 438.6m 水晶三角斜交网格',
+    accent: '#60a5fa',
+  },
+  {
+    id: 'lm-cctv-hq',
+    name: '中央电视台总部',
+    city: '北京',
+    kind: 'landmark',
+    artId: 'cctv_hq',
+    // Source: Wikidata Q241530 (WGS-84; fixes ~538m GCJ-as-WGS error)
+    coord: { lat: 39.91347, lng: 116.45805 },
+    tagline: '北京 CBD · 234m 三维倾斜悬挑闭环',
+    accent: '#64748b',
+  },
+  {
+    id: 'lm-china-zun',
+    name: '中国尊',
+    city: '北京',
+    kind: 'landmark',
+    artId: 'china_zun',
+    // Source: Wikidata Q15110935 (WGS-84; fixes ~523m GCJ-as-WGS error)
+    coord: { lat: 39.91139, lng: 116.46028 },
+    tagline: '528m 北京之巅 · 礼器「尊」收腰外敞',
+    accent: '#0284c7',
+  },
 ];
 
 export const FEATURED_LANDMARK_IDS = [
@@ -517,6 +627,57 @@ export function renderLandmarkSvg(artId: LandmarkArtId): string {
         <rect x="18" y="36" width="6" height="6" rx="1" fill="#38bdf8"/>
         <rect x="40" y="36" width="6" height="6" rx="1" fill="#38bdf8"/>
         <rect x="27" y="42" width="10" height="16" rx="3" fill="#0369a1"/>
+      `);
+    case 'swfc':
+      return wrap(`
+        <path d="M22 58 L25 10 H39 L42 58 Z" fill="#2563eb" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
+        <polygon points="28,16 36,16 35,26 29,26" fill="#0f172a" stroke="#e0f2fe" stroke-width="1.5"/>
+        <rect x="20" y="55" width="24" height="5" rx="2.5" fill="#0f172a" stroke="#ffffff" stroke-width="1.4"/>
+      `);
+    case 'jinmao':
+      return wrap(`
+        <rect x="20" y="42" width="24" height="16" fill="#64748b" stroke="#ffffff" stroke-width="1.6"/>
+        <rect x="22" y="30" width="20" height="12" fill="#94a3b8" stroke="#ffffff" stroke-width="1.6"/>
+        <rect x="25" y="19" width="14" height="11" fill="#64748b" stroke="#ffffff" stroke-width="1.6"/>
+        <rect x="28" y="11" width="8" height="8" fill="#cbd5e1" stroke="#ffffff" stroke-width="1.5"/>
+        <line x1="32" y1="11" x2="32" y2="4" stroke="#f8fafc" stroke-width="2.4" stroke-linecap="round"/>
+      `);
+    case 'kk100':
+      return wrap(`
+        <path d="M22 58 Q22 14 32 8 Q42 14 42 58 Z" fill="#0284c7" stroke="#ffffff" stroke-width="2"/>
+        <path d="M26 56 V16 M32 56 V10 M38 56 V16" stroke="#bae6fd" stroke-width="1.4"/>
+      `);
+    case 'shun_hing':
+      return wrap(`
+        <rect x="20" y="24" width="24" height="34" fill="#38bdf8" stroke="#ffffff" stroke-width="1.8"/>
+        <line x1="27" y1="24" x2="27" y2="8" stroke="#f8fafc" stroke-width="2.4" stroke-linecap="round"/>
+        <line x1="37" y1="24" x2="37" y2="8" stroke="#f8fafc" stroke-width="2.4" stroke-linecap="round"/>
+      `);
+    case 'sz_civic':
+      return wrap(`
+        <path d="M6 34 Q32 20 58 34 L54 41 Q32 30 10 41 Z" fill="#d97706" stroke="#ffffff" stroke-width="2"/>
+        <rect x="16" y="40" width="12" height="14" fill="#dc2626" stroke="#ffffff" stroke-width="1.4"/>
+        <rect x="36" y="40" width="12" height="14" fill="#2563eb" stroke="#ffffff" stroke-width="1.4"/>
+        <circle cx="32" cy="46" r="6" fill="#e2e8f0" stroke="#ffffff" stroke-width="1.4"/>
+      `);
+    case 'gz_ctf':
+      return wrap(`
+        <path d="M22 58 V10 H31 V18 H36 V26 H41 V34 H44 V58 Z" fill="#b45309" stroke="#ffffff" stroke-width="1.8" stroke-linejoin="round"/>
+        <path d="M27 14 V56 M33 22 V56 M39 30 V56" stroke="#fef3c7" stroke-width="1.2"/>
+      `);
+    case 'gz_ifc':
+      return wrap(`
+        <path d="M22 58 Q21 26 28 10 H36 Q43 26 42 58 Z" fill="#60a5fa" stroke="#ffffff" stroke-width="2"/>
+        <path d="M24 44 L40 28 M24 28 L40 44" stroke="#e0f2fe" stroke-width="1.4"/>
+      `);
+    case 'cctv_hq':
+      return wrap(`
+        <polygon points="14,56 22,12 46,12 52,56 42,56 38,24 28,24 24,56" fill="#475569" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
+      `);
+    case 'china_zun':
+      return wrap(`
+        <path d="M19 58 Q25 34 22 10 H42 Q39 34 45 58 Z" fill="#0284c7" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>
+        <path d="M25 18 H39 M26 36 H38 M23 50 H41" stroke="#bae6fd" stroke-width="1.4"/>
       `);
     case 'uni_jmu':
       // 集美大学：闽南红砖嘉庚式燕尾脊 + 蔚蓝海浪

@@ -23,6 +23,8 @@ import {
 } from '../utils/coordTransform';
 import { resolveVisibleLocation } from '../utils/privacy';
 import { escapeHtml } from '../utils/avatar';
+import { getBatteryBadgeColor } from '../utils/contrast';
+import { usePrefersReducedMotion } from '../utils/reducedMotion';
 import { getMoodMeta } from '../utils/moods';
 import { MAP_LANDMARKS, type MapLandmark, renderLandmarkSvg } from '../utils/landmarks';
 import { ArtTrailEngine } from '../trails/trailEngine';
@@ -32,6 +34,19 @@ import {
   type TrailSkinId,
 } from '../trails/types';
 import { pickPaletteForId } from '../trails/palettes';
+import { LivingMotionEngine } from '../trailsV3/renderer';
+import {
+  DEFAULT_TRAIL_V3_PARAMS,
+  type GeoTrailPoint,
+  type TrailV3SchemeId,
+  type TrailV3Subject,
+} from '../trailsV3/types';
+import { DiscreteMotionEngine } from '../motionV4/engine';
+import {
+  DEFAULT_MOTION_V4_PARAMS,
+  type MotionSkinV4Id,
+  type MotionV4Subject,
+} from '../motionV4/types';
 import {
   type ArchLightingId,
   type ArchStyleId,
@@ -39,7 +54,7 @@ import {
 import {
   ARCHITECTURAL_ASSETS,
   ARCHITECTURAL_LANDMARK_IDS,
-} from '../landmarks3d/pingAnTower';
+} from '../landmarks3d/registry';
 import { ArchitecturalLandmarkLayer } from '../landmarks3d/customLayer';
 
 interface ZenMapProps {
@@ -60,6 +75,9 @@ interface ZenMapProps {
   friendTrails: Record<string, Array<{ lat: number; lng: number }>>;
   rainbowTrailsEnabled: boolean;
   trailSkin: TrailSkinId;
+  trailEngineMode?: 'v4' | 'v3' | 'v2';
+  trailV3Scheme?: TrailV3SchemeId;
+  motionSkinV4?: MotionSkinV4Id;
   showLandmarks: boolean;
   archStyle?: ArchStyleId;
   archLighting?: ArchLightingId;
@@ -74,7 +92,9 @@ interface ZenMapProps {
   onSelectLandmark: (landmark: MapLandmark) => void;
   onMapClickCoord: (wgsCoord: LatLng) => void;
   onMapReady?: () => void;
-  onTileFallback?: () => void;
+  onTileFallback?: (reason: 'offline' | 'tiles' | 'webgl') => void;
+  onTileHealthy?: () => void;
+  paused?: boolean;
   getFriendScreenPosRef: React.MutableRefObject<((friendId: string) => { x: number; y: number } | null) | null>;
 }
 
@@ -252,9 +272,17 @@ function makeFriendMarkerDom(friend: Friend, isSelected: boolean): HTMLDivElemen
 function updateFriendMarkerDom(root: HTMLDivElement, friend: Friend, isSelected: boolean): void {
   const bubble = root.querySelector('.zen-avatar-bubble') as HTMLDivElement | null;
   if (bubble) {
+    const isStale =
+      Boolean(friend.isRealFriend) &&
+      friend.capturedAtMs != null &&
+      Date.now() - friend.capturedAtMs > 15 * 60_000;
     bubble.style.background = `linear-gradient(135deg, ${friend.colorFrom}, ${friend.colorTo})`;
-    bubble.style.opacity = friend.isRealFriend && friend.isOnline === false ? '0.68' : '1';
-    bubble.classList.toggle('zen-avatar-moving', friend.speedKmh >= 1.5);
+    bubble.style.opacity = isStale
+      ? '0.55'
+      : friend.isRealFriend && friend.isOnline === false
+        ? '0.68'
+        : '1';
+    bubble.classList.toggle('zen-avatar-moving', friend.speedKmh >= 1.5 && !isStale);
   }
 
   const inner = root.querySelector('.zen-avatar-inner') as HTMLDivElement | null;
@@ -269,7 +297,17 @@ function updateFriendMarkerDom(root: HTMLDivElement, friend: Friend, isSelected:
 
   const nameLabel = root.querySelector('.zen-name-label') as HTMLDivElement | null;
   if (nameLabel) {
-    const onlinePrefix = friend.isRealFriend ? (friend.isOnline === false ? '⚪ ' : '🟢 ') : '';
+    const isStale =
+      Boolean(friend.isRealFriend) &&
+      friend.capturedAtMs != null &&
+      Date.now() - friend.capturedAtMs > 15 * 60_000;
+    const onlinePrefix = friend.isRealFriend
+      ? isStale
+        ? '🕘 '
+        : friend.isOnline === false
+          ? '⚪ '
+          : '🟢 '
+      : '';
     nameLabel.textContent = `${onlinePrefix}${friend.name}`;
   }
 
@@ -280,8 +318,7 @@ function updateFriendMarkerDom(root: HTMLDivElement, friend: Friend, isSelected:
     } else {
       battery.style.display = 'block';
       battery.textContent = `${friend.isCharging ? '⚡' : ''}${friend.battery}%`;
-      battery.style.backgroundColor =
-        friend.battery <= 20 ? '#f43f5e' : friend.isCharging ? '#16a34a' : '#0284c7';
+      battery.style.backgroundColor = getBatteryBadgeColor(friend.battery, friend.isCharging);
     }
   }
 
@@ -370,8 +407,7 @@ function updateMeMarkerDom(root: HTMLDivElement, user: UserState): void {
     } else {
       battery.style.display = 'block';
       battery.textContent = `${user.isCharging ? '⚡' : ''}${user.battery}%`;
-      battery.style.backgroundColor =
-        user.battery <= 20 ? '#f43f5e' : user.isCharging ? '#16a34a' : '#0284c7';
+      battery.style.backgroundColor = getBatteryBadgeColor(user.battery, user.isCharging);
     }
   }
   if (speedBadge) {
@@ -424,6 +460,9 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   friendTrails,
   rainbowTrailsEnabled,
   trailSkin,
+  trailEngineMode = 'v4',
+  trailV3Scheme = 'living-motion',
+  motionSkinV4 = 'auto',
   showLandmarks,
   archStyle = 'architectural-impressionism',
   archLighting = 'auto',
@@ -438,6 +477,9 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   onSelectLandmark,
   onMapClickCoord,
   onMapReady,
+  onTileFallback,
+  onTileHealthy,
+  paused = false,
   getFriendScreenPosRef,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -445,6 +487,8 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   const fogCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const trailLayerRef = useRef<HTMLDivElement | null>(null);
   const trailEngineRef = useRef<ArtTrailEngine | null>(null);
+  const trailV3EngineRef = useRef<LivingMotionEngine | null>(null);
+  const motionV4EngineRef = useRef<DiscreteMotionEngine | null>(null);
   const archLayerRef = useRef<ArchitecturalLandmarkLayer | null>(null);
   const friendStoppedAtRef = useRef<Record<string, number>>({});
   const friendMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
@@ -460,6 +504,35 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   const hangoutMarkerRef = useRef<maplibregl.Marker | null>(null);
   const pingMarkersRef = useRef<Map<number, maplibregl.Marker>>(new Map());
   const currentStyleRef = useRef<MapStyleId>(mapStyle);
+  const webglLostRef = useRef(false);
+  const tileErrorTimesRef = useRef<number[]>([]);
+  const reducedMotion = usePrefersReducedMotion();
+  const reducedMotionRef = useRef(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
+
+  const ensureActiveTrailEngine = (mode: 'v4' | 'v3' | 'v2') => {
+    const layer = trailLayerRef.current;
+    if (!layer) return;
+    if (mode !== 'v4' && motionV4EngineRef.current) {
+      motionV4EngineRef.current.destroy();
+      motionV4EngineRef.current = null;
+    }
+    if (mode !== 'v3' && trailV3EngineRef.current) {
+      trailV3EngineRef.current.dispose();
+      trailV3EngineRef.current = null;
+    }
+    if (mode !== 'v2' && trailEngineRef.current) {
+      trailEngineRef.current.dispose();
+      trailEngineRef.current = null;
+    }
+    if (mode === 'v4' && !motionV4EngineRef.current) {
+      motionV4EngineRef.current = new DiscreteMotionEngine(layer);
+    } else if (mode === 'v3' && !trailV3EngineRef.current) {
+      trailV3EngineRef.current = new LivingMotionEngine(layer);
+    } else if (mode === 'v2' && !trailEngineRef.current) {
+      trailEngineRef.current = new ArtTrailEngine(layer);
+    }
+  };
 
   const latestRef = useRef({
     mapStyle,
@@ -475,6 +548,9 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     friendTrails,
     rainbowTrailsEnabled,
     trailSkin,
+    trailEngineMode,
+    trailV3Scheme,
+    motionSkinV4,
     showLandmarks,
     archStyle,
     archLighting,
@@ -500,6 +576,9 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     friendTrails,
     rainbowTrailsEnabled,
     trailSkin,
+    trailEngineMode,
+    trailV3Scheme,
+    motionSkinV4,
     showLandmarks,
     archStyle,
     archLighting,
@@ -588,25 +667,180 @@ export const ZenMap: React.FC<ZenMapProps> = ({
 
   const drawTrails = (timeSec: number = performance.now() / 1000) => {
     const map = mapRef.current;
-    const engine = trailEngineRef.current;
-    if (!map || !engine) return;
+    if (!map || !trailLayerRef.current) return;
 
     const {
+      user: curUser,
+      privacy: curPrivacy,
       friends: curFriends,
       friendTrails: trailsMap,
       rainbowTrailsEnabled: enabled,
       trailSkin: defaultSkin,
+      trailEngineMode: engineMode,
+      trailV3Scheme: v3Scheme,
+      motionSkinV4: curSkinV4,
       mapStyle: style,
     } = latestRef.current;
     const rect = map.getContainer().getBoundingClientRect();
     const isDarkMap = style === 'amap-dark' || style === 'amap-satellite';
 
-    if (!enabled) {
-      engine.render(rect.width, rect.height, [], DEFAULT_TRAIL_PARAMS, timeSec, isDarkMap);
+    if (!enabled || reducedMotionRef.current) {
+      motionV4EngineRef.current?.clear();
+      trailEngineRef.current?.render(rect.width, rect.height, [], DEFAULT_TRAIL_PARAMS, timeSec, isDarkMap);
+      trailV3EngineRef.current?.render(
+        rect.width,
+        rect.height,
+        [],
+        DEFAULT_TRAIL_V3_PARAMS,
+        timeSec,
+        isDarkMap,
+        (lng, lat) => {
+          const p = map.project([lng, lat]);
+          return { x: p.x, y: p.y };
+        },
+      );
       return;
     }
 
+    ensureActiveTrailEngine(engineMode);
+    const v2Engine = trailEngineRef.current;
+    const v3Engine = trailV3EngineRef.current;
+    const v4Engine = motionV4EngineRef.current;
     const nowMs = Date.now();
+
+    if (engineMode === 'v4' && v4Engine) {
+      const v4Subjects: MotionV4Subject[] = [];
+      for (const f of curFriends) {
+        if (f.privacyMode === 'blurred' || f.privacyMode === 'frozen') continue;
+        if (f.isRealFriend && (f.shareStatus === 'off' || f.capturedAtMs == null)) continue;
+        v4Subjects.push({
+          id: f.id,
+          name: f.name,
+          emoji: f.emoji,
+          skin: f.isRealFriend ? (f.motionSkinV4 ?? 'auto') : curSkinV4,
+          primaryHex: f.colorFrom || '#7c3aed',
+          secondaryHex: f.colorTo || '#ec4899',
+          coord: f.coord,
+          headingDeg: f.heading,
+          speedKmh: f.speedKmh,
+          capturedAtMs: f.isRealFriend ? f.capturedAtMs : nowMs,
+          isPausedOrStopped: f.speedKmh < 1.5,
+        });
+      }
+
+      const myVisibleLoc = resolveVisibleLocation(curUser.coord, curPrivacy);
+      if (myVisibleLoc.mode === 'precise') {
+        v4Subjects.push({
+          id: `me:${curUser.id}`,
+          name: curUser.name,
+          emoji: curUser.emoji,
+          skin: curUser.motionSkinV4 ?? curSkinV4,
+          primaryHex: curUser.colorFrom || '#6366f1',
+          secondaryHex: curUser.colorTo || '#ec4899',
+          coord: curUser.coord,
+          headingDeg: curUser.heading,
+          speedKmh: curUser.speedKmh,
+          capturedAtMs: curUser.isRealGps ? curUser.capturedAtMs : nowMs,
+          isPausedOrStopped: curUser.speedKmh < 1.5,
+        });
+      }
+
+      v4Engine.updateAndRender(
+        rect.width,
+        rect.height,
+        v4Subjects,
+        DEFAULT_MOTION_V4_PARAMS,
+        nowMs,
+        isDarkMap,
+        (lng, lat) => {
+          const mp = toMapCoord({ lat, lng }, style);
+          const sp = map.project([mp.lng, mp.lat]);
+          return { x: sp.x, y: sp.y };
+        },
+      );
+      return;
+    }
+
+    // Clear V4 layer when inspecting legacy V3/V2 rollback engines
+    v4Engine?.clear();
+
+    if (engineMode === 'v3' && v3Engine) {
+      // Clear V2 layer when V3 is active
+      v2Engine?.render(rect.width, rect.height, [], DEFAULT_TRAIL_PARAMS, timeSec, isDarkMap);
+
+      const v3Subjects: TrailV3Subject[] = [];
+      for (const f of curFriends) {
+        if (f.privacyMode === 'blurred' || f.privacyMode === 'frozen') continue;
+
+        const moving = f.speedKmh >= 1.5;
+        let stoppedSec = 0;
+        if (moving) {
+          delete friendStoppedAtRef.current[f.id];
+        } else {
+          if (!friendStoppedAtRef.current[f.id]) {
+            friendStoppedAtRef.current[f.id] = nowMs;
+          }
+          stoppedSec = (nowMs - friendStoppedAtRef.current[f.id]) / 1000;
+          if (stoppedSec > DEFAULT_TRAIL_V3_PARAMS.dissolveSec) continue;
+        }
+
+        const rawPts = trailsMap[f.id] ?? [];
+        if (!moving && rawPts.length < 2) continue;
+
+        const geoPoints: GeoTrailPoint[] = rawPts.map((pt, idx) => ({
+          lat: pt.lat,
+          lng: pt.lng,
+          speedKmh: f.speedKmh,
+          timestampMs: nowMs - (rawPts.length - idx) * 1000,
+        }));
+
+        v3Subjects.push({
+          id: f.id,
+          name: f.name,
+          emoji: f.emoji,
+          schemeId: v3Scheme,
+          primaryHex: f.colorFrom || '#7c3aed',
+          secondaryHex: f.colorTo || '#ec4899',
+          geoPoints,
+          currentCoord: f.coord,
+          headingDeg: f.heading,
+          speedKmh: f.speedKmh,
+          accelKmhPerSec: 0,
+          stoppedSec,
+        });
+      }
+
+      v3Engine.render(
+        rect.width,
+        rect.height,
+        v3Subjects,
+        { ...DEFAULT_TRAIL_V3_PARAMS, trailLengthPx: 220, bodyWidthPx: 14 },
+        timeSec,
+        isDarkMap,
+        (lng, lat) => {
+          const mp = toMapCoord({ lat, lng }, style);
+          const sp = map.project([mp.lng, mp.lat]);
+          return { x: sp.x, y: sp.y };
+        },
+      );
+      return;
+    }
+
+    // Clear V3 layer when V2 rollback mode is selected
+    v3Engine?.render(
+      rect.width,
+      rect.height,
+      [],
+      DEFAULT_TRAIL_V3_PARAMS,
+      timeSec,
+      isDarkMap,
+      (lng, lat) => {
+        const p = map.project([lng, lat]);
+        return { x: p.x, y: p.y };
+      },
+    );
+
+    if (!v2Engine) return;
     const subjects: ArtTrailSubject[] = [];
 
     for (const f of curFriends) {
@@ -651,32 +885,64 @@ export const ZenMap: React.FC<ZenMapProps> = ({
       });
     }
 
-    engine.render(rect.width, rect.height, subjects, DEFAULT_TRAIL_PARAMS, timeSec, isDarkMap);
+    v2Engine.render(rect.width, rect.height, subjects, DEFAULT_TRAIL_PARAMS, timeSec, isDarkMap);
   };
 
-  // Run 60fps generative art trail animation when enabled & any friend is moving or dissolving
+  // Run 60fps motion charm/trail animation when enabled, not reduced-motion, & any character is moving or fading
   const hasActiveTrailFriend =
     rainbowTrailsEnabled &&
-    friends.some((f) => {
-      if (f.privacyMode === 'blurred' || f.privacyMode === 'frozen') return false;
-      if (f.speedKmh >= 1.5) return true;
-      const stoppedAt = friendStoppedAtRef.current[f.id];
-      return Boolean(stoppedAt && Date.now() - stoppedAt <= 4600);
-    });
+    !reducedMotion &&
+    (user.speedKmh >= 1.5 ||
+      Boolean(motionV4EngineRef.current?.hasActiveParticles()) ||
+      friends.some((f) => {
+        if (f.privacyMode === 'blurred' || f.privacyMode === 'frozen') return false;
+        if (f.speedKmh >= 1.5) return true;
+        const stoppedAt = friendStoppedAtRef.current[f.id];
+        return Boolean(stoppedAt && Date.now() - stoppedAt <= 4600);
+      }));
   useEffect(() => {
+    if (paused) {
+      return;
+    }
     if (!hasActiveTrailFriend) {
       drawTrails();
       return;
     }
     let rafId = 0;
+    const stopLoop = () => {
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
     const tick = (nowMs: number) => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        rafId = 0;
+        return;
+      }
       drawTrails(nowMs / 1000);
       rafId = window.requestAnimationFrame(tick);
     };
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
+    const startLoop = () => {
+      if (rafId !== 0) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      rafId = window.requestAnimationFrame(tick);
+    };
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') {
+        stopLoop();
+      } else {
+        startLoop();
+      }
+    };
+    startLoop();
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => {
+      stopLoop();
+      document.removeEventListener('visibilitychange', onVisChange);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasActiveTrailFriend, rainbowTrailsEnabled, trailSkin]);
+  }, [hasActiveTrailFriend, rainbowTrailsEnabled, reducedMotion, trailSkin, trailEngineMode, trailV3Scheme, motionSkinV4, paused]);
 
   const syncOverlays = () => {
     const map = mapRef.current;
@@ -943,7 +1209,8 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     trailLayer.className = 'zen-trail-layer';
     map.getCanvasContainer().appendChild(trailLayer);
     trailLayerRef.current = trailLayer;
-    trailEngineRef.current = new ArtTrailEngine(trailLayer);
+    // Lazy-mount ONLY the active motion engine (zero idle WebGL/V3 canvases under default V4)
+    ensureActiveTrailEngine(latestRef.current.trailEngineMode);
 
     const archLayer = new ArchitecturalLandmarkLayer(ARCHITECTURAL_ASSETS, {
       styleId: latestRef.current.archStyle,
@@ -972,8 +1239,51 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     const syncLandmarkZoomClass = () => {
       const wrapEl = wrapperRef.current;
       if (!wrapEl) return;
-      wrapEl.classList.toggle('zen-hide-landmarks', map.getZoom() < 9.5);
+      const z = map.getZoom();
+      const canShow3d =
+        z >= 10.2 && !webglLostRef.current && Boolean(archLayerRef.current?.isReady());
+      wrapEl.classList.toggle('zen-hide-landmarks', z < 5.5);
+      wrapEl.classList.toggle('zen-landmarks-far-lod', !canShow3d);
+      wrapEl.classList.toggle('zen-landmarks-3d-active', canShow3d);
     };
+
+    const canvasEl = map.getCanvas();
+    const handleContextLost = (e: Event) => {
+      e.preventDefault();
+      webglLostRef.current = true;
+      syncLandmarkZoomClass();
+      onTileFallback?.('webgl');
+    };
+    const handleContextRestored = () => {
+      webglLostRef.current = false;
+      ensureArchLayerAttached();
+      syncLandmarkZoomClass();
+      onTileHealthy?.();
+    };
+    canvasEl.addEventListener('webglcontextlost', handleContextLost);
+    canvasEl.addEventListener('webglcontextrestored', handleContextRestored);
+
+    map.on('error', (ev) => {
+      const msg = String((ev as { error?: { message?: string } })?.error?.message ?? '');
+      if (/tile|fetch|network|failed|load/i.test(msg)) {
+        const now = Date.now();
+        const recent = tileErrorTimesRef.current.filter((t) => now - t < 8000);
+        recent.push(now);
+        tileErrorTimesRef.current = recent;
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          onTileFallback?.('offline');
+        } else if (recent.length >= 3) {
+          onTileFallback?.('tiles');
+        }
+      }
+    });
+
+    map.on('sourcedata', (ev) => {
+      if (ev.isSourceLoaded && ev.sourceId && /amap|carto/i.test(ev.sourceId)) {
+        tileErrorTimesRef.current = [];
+        onTileHealthy?.();
+      }
+    });
 
     map.on('load', () => {
       ensureArchLayerAttached();
@@ -986,9 +1296,12 @@ export const ZenMap: React.FC<ZenMapProps> = ({
 
     map.on('style.load', () => {
       ensureArchLayerAttached();
+      syncLandmarkZoomClass();
     });
 
     map.on('styledata', () => {
+      ensureArchLayerAttached();
+      syncLandmarkZoomClass();
       syncOverlays();
       drawFog();
       drawTrails();
@@ -1045,7 +1358,13 @@ export const ZenMap: React.FC<ZenMapProps> = ({
       fogCanvas.remove();
       trailEngineRef.current?.dispose();
       trailEngineRef.current = null;
+      trailV3EngineRef.current?.dispose();
+      trailV3EngineRef.current = null;
+      motionV4EngineRef.current?.destroy();
+      motionV4EngineRef.current = null;
       archLayerRef.current = null;
+      canvasEl.removeEventListener('webglcontextlost', handleContextLost);
+      canvasEl.removeEventListener('webglcontextrestored', handleContextRestored);
       trailLayer.remove();
       map.remove();
       mapRef.current = null;
@@ -1058,8 +1377,14 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || currentStyleRef.current === mapStyle) return;
+    const prevStyle = currentStyleRef.current;
+    const curCenter = map.getCenter();
+    const wgsCenter = fromMapCoord({ lat: curCenter.lat, lng: curCenter.lng }, prevStyle);
+    const nextCenter = toMapCoord(wgsCenter, mapStyle);
     currentStyleRef.current = mapStyle;
-    map.setStyle(buildMapStyleSpec(mapStyle));
+    // Use diff: false so MapLibre cleanly tears down and emits style.load to re-attach the 3D custom layer
+    map.setStyle(buildMapStyleSpec(mapStyle), { diff: false });
+    map.jumpTo({ center: [nextCenter.lng, nextCenter.lat] });
   }, [mapStyle]);
 
   useEffect(() => {
@@ -1175,7 +1500,11 @@ export const ZenMap: React.FC<ZenMapProps> = ({
     const map = mapRef.current;
     if (!map) return;
 
-    const liveIds = new Set(friends.map((f) => f.id));
+    // Never plot real friends who have paused sharing or have no captured coordinate yet
+    const drawableFriends = friends.filter(
+      (f) => !(f.isRealFriend && (f.shareStatus === 'off' || f.capturedAtMs == null)),
+    );
+    const liveIds = new Set(drawableFriends.map((f) => f.id));
     friendMarkersRef.current.forEach((m, id) => {
       if (!liveIds.has(id)) {
         m.remove();
@@ -1183,7 +1512,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
       }
     });
 
-    friends.forEach((f) => {
+    drawableFriends.forEach((f) => {
       const p = toMapCoord(f.coord, mapStyle);
       const isSelected = f.id === selectedFriendId;
       const existing = friendMarkersRef.current.get(f.id);
@@ -1206,7 +1535,9 @@ export const ZenMap: React.FC<ZenMapProps> = ({
       }
     });
 
-    const selFriend = selectedFriendId ? friends.find((f) => f.id === selectedFriendId) : null;
+    const selFriend = selectedFriendId
+      ? drawableFriends.find((f) => f.id === selectedFriendId)
+      : null;
     if (selFriend) {
       const p1 = toMapCoord(user.coord, mapStyle);
       const p2 = toMapCoord(selFriend.coord, mapStyle);
@@ -1476,8 +1807,9 @@ export const ZenMap: React.FC<ZenMapProps> = ({
       const html = is3D
         ? `
         <div class="zen-landmark-inner zen-landmark-3d">
+          <div class="zen-landmark-svg zen-landmark-far-svg">${renderLandmarkSvg(lm.artId)}</div>
           <div class="zen-landmark-3d-dot"></div>
-          <div class="zen-landmark-3d-label">${escapeHtml(lm.name)}${isVisited ? ' ✓' : ''}</div>
+          <div class="zen-landmark-3d-label">${lm.kind === 'university' ? '🎓 ' : ''}${escapeHtml(lm.name)}${isVisited ? ' ✓' : ''}</div>
         </div>
       `
         : `

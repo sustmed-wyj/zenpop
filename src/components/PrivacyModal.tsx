@@ -1,15 +1,15 @@
-import React from 'react';
-import { Ghost, ShieldCheck, Snowflake, X } from 'lucide-react';
-import type { Friend, LatLng, PrivacyMode, PrivacySettings } from '../types';
-import { PRIVACY_MODE_META } from '../utils/privacy';
+import React, { useEffect } from 'react';
+import { EyeOff, Ghost, ShieldCheck, Snowflake, X } from 'lucide-react';
+import type { LatLng, PrivacySettings, ShareStatus } from '../types';
+import { SHARE_STATUS_META } from '../utils/privacy';
 
 interface PrivacyModalProps {
   open: boolean;
   settings: PrivacySettings;
   userCoord: LatLng;
-  friends: Friend[];
   onClose: () => void;
   onChange: (next: PrivacySettings) => void;
+  onStopSharing: () => void;
 }
 
 const FREEZE_DURATIONS: Array<{ label: string; ms: number | null }> = [
@@ -20,81 +20,97 @@ const FREEZE_DURATIONS: Array<{ label: string; ms: number | null }> = [
 ];
 
 const BLUR_RADII: Array<500 | 1000 | 2000> = [500, 1000, 2000];
+const SHARE_OPTIONS: ShareStatus[] = ['off', 'precise', 'blurred', 'frozen'];
 
 export const PrivacyModal: React.FC<PrivacyModalProps> = ({
   open,
   settings,
   userCoord,
-  friends,
   onClose,
   onChange,
+  onStopSharing,
 }) => {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
-  const setGlobalMode = (mode: PrivacyMode) => {
-    if (mode === 'frozen') {
+  const activeStatus: ShareStatus = settings.shareStatus;
+  const activeMeta = SHARE_STATUS_META[activeStatus];
+
+  const selectStatus = (status: ShareStatus) => {
+    if (status === 'off') {
+      onStopSharing();
+      return;
+    }
+    if (status === 'frozen') {
       onChange({
         ...settings,
+        shareStatus: 'frozen',
         globalMode: 'frozen',
         frozenCoord: userCoord,
         frozenAtMs: Date.now(),
       });
-    } else {
-      onChange({
-        ...settings,
-        globalMode: mode,
-        frozenCoord: mode === 'precise' ? null : settings.frozenCoord,
-        frozenAtMs: mode === 'precise' ? null : settings.frozenAtMs,
-        frozenUntilMs: mode === 'precise' ? null : settings.frozenUntilMs,
-      });
-    }
-  };
-
-  const setFriendOverride = (friendId: string, mode: PrivacyMode | 'inherit') => {
-    const nextOverrides = { ...settings.perFriendOverrides };
-    if (mode === 'inherit') {
-      delete nextOverrides[friendId];
-    } else {
-      nextOverrides[friendId] = mode;
+      return;
     }
     onChange({
       ...settings,
-      perFriendOverrides: nextOverrides,
-      frozenCoord: mode === 'frozen' && !settings.frozenCoord ? userCoord : settings.frozenCoord,
+      shareStatus: status,
+      globalMode: status,
+      frozenCoord: status === 'precise' ? null : settings.frozenCoord,
+      frozenAtMs: status === 'precise' ? null : settings.frozenAtMs,
+      frozenUntilMs: status === 'precise' ? null : settings.frozenUntilMs,
     });
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-3 backdrop-blur-sm sm:items-center">
-      <div className="zen-pop-in glass-card max-h-[88vh] w-full max-w-md overflow-y-auto rounded-3xl p-5 text-white no-scrollbar">
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-3 backdrop-blur-sm sm:items-center"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="位置共享与隐私模式"
+        onClick={(e) => e.stopPropagation()}
+        className="zen-pop-in glass-card max-h-[88vh] w-full max-w-md overflow-y-auto rounded-3xl p-5 text-white no-scrollbar"
+      >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-indigo-500/25 text-indigo-300">
               <Ghost className="h-5 w-5" />
             </div>
             <div>
-              <h2 className="text-base font-black">隐私幽灵模式</h2>
-              <p className="text-[11px] text-slate-400">随时掌控好友能看到的定位精度</p>
+              <h2 className="text-base font-black">位置共享与隐私模式</h2>
+              <p className="text-[11px] text-slate-400">房间内统一生效 · 随时一键暂停</p>
             </div>
           </div>
           <button
             onClick={onClose}
+            aria-label="关闭"
             className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-slate-300 hover:bg-white/20"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Global Mode Selector */}
-        <div className="mt-4 grid grid-cols-3 gap-2">
-          {(['precise', 'blurred', 'frozen'] as PrivacyMode[]).map((mode) => {
-            const meta = PRIVACY_MODE_META[mode];
-            const active = settings.globalMode === mode;
+        {/* 4-state room-level sharing selector */}
+        <div className="mt-4 grid grid-cols-4 gap-1.5">
+          {SHARE_OPTIONS.map((status) => {
+            const meta = SHARE_STATUS_META[status];
+            const active = activeStatus === status;
             return (
               <button
-                key={mode}
-                onClick={() => setGlobalMode(mode)}
-                className={`flex flex-col items-center gap-1 rounded-2xl border p-3 text-center transition ${
+                key={status}
+                type="button"
+                onClick={() => selectStatus(status)}
+                className={`flex flex-col items-center gap-1 rounded-2xl border p-2.5 text-center transition ${
                   active
                     ? 'scale-[1.02] bg-white/15 shadow-lg'
                     : 'border-white/10 bg-white/5 opacity-80 hover:opacity-100'
@@ -103,8 +119,8 @@ export const PrivacyModal: React.FC<PrivacyModalProps> = ({
                   borderColor: active ? meta.color : undefined,
                 }}
               >
-                <span className="text-2xl">{meta.emoji}</span>
-                <span className="text-xs font-extrabold">{meta.label}</span>
+                <span className="text-xl">{meta.emoji}</span>
+                <span className="text-[11px] font-extrabold">{meta.shortLabel}</span>
               </button>
             );
           })}
@@ -112,14 +128,13 @@ export const PrivacyModal: React.FC<PrivacyModalProps> = ({
 
         <div className="mt-3 rounded-2xl bg-white/5 px-3 py-2.5 text-xs text-slate-300">
           <span className="font-bold text-white">
-            {PRIVACY_MODE_META[settings.globalMode].emoji}{' '}
-            {PRIVACY_MODE_META[settings.globalMode].label}：
+            {activeMeta.emoji} {activeMeta.label}：
           </span>
-          {PRIVACY_MODE_META[settings.globalMode].desc}
+          {activeMeta.desc}
         </div>
 
         {/* Blur radius options */}
-        {settings.globalMode === 'blurred' && (
+        {activeStatus === 'blurred' && (
           <div className="mt-4">
             <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-amber-200">
               <ShieldCheck className="h-4 w-4" />
@@ -129,6 +144,7 @@ export const PrivacyModal: React.FC<PrivacyModalProps> = ({
               {BLUR_RADII.map((r) => (
                 <button
                   key={r}
+                  type="button"
                   onClick={() => onChange({ ...settings, blurRadiusMeters: r })}
                   className={`rounded-xl border py-2 text-xs font-bold transition ${
                     settings.blurRadiusMeters === r
@@ -144,7 +160,7 @@ export const PrivacyModal: React.FC<PrivacyModalProps> = ({
         )}
 
         {/* Freeze duration options */}
-        {settings.globalMode === 'frozen' && (
+        {activeStatus === 'frozen' && (
           <div className="mt-4">
             <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-sky-200">
               <Snowflake className="h-4 w-4" />
@@ -161,6 +177,7 @@ export const PrivacyModal: React.FC<PrivacyModalProps> = ({
                 return (
                   <button
                     key={opt.label}
+                    type="button"
                     onClick={() => {
                       const base = settings.frozenAtMs ?? Date.now();
                       onChange({
@@ -184,48 +201,21 @@ export const PrivacyModal: React.FC<PrivacyModalProps> = ({
           </div>
         )}
 
-        {/* Per-friend overrides */}
-        <div className="mt-5">
-          <div className="mb-2 text-xs font-bold text-slate-300">按好友单独设置</div>
-          <div className="space-y-2">
-            {friends.map((f) => {
-              const current = settings.perFriendOverrides[f.id] ?? 'inherit';
-              return (
-                <div
-                  key={f.id}
-                  className="flex items-center justify-between gap-2 rounded-2xl bg-white/5 px-3 py-2"
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="text-xl">{f.emoji}</span>
-                    <span className="text-xs font-bold text-white">{f.name}</span>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    {(
-                      [
-                        { id: 'inherit', label: '跟随' },
-                        { id: 'precise', label: '精确' },
-                        { id: 'blurred', label: '模糊' },
-                        { id: 'frozen', label: '冻结' },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        onClick={() => setFriendOverride(f.id, opt.id)}
-                        className={`rounded-lg px-2 py-1 text-[10px] font-bold transition ${
-                          current === opt.id
-                            ? 'bg-indigo-500 text-white'
-                            : 'bg-white/10 text-slate-300 hover:bg-white/20'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+        {/* Explicit Stop Sharing CTA when active */}
+        {activeStatus !== 'off' && (
+          <button
+            type="button"
+            onClick={onStopSharing}
+            className="mt-4 flex w-full items-center justify-center gap-1.5 rounded-2xl border border-rose-400/40 bg-rose-500/20 py-2.5 text-xs font-black text-rose-100 transition hover:bg-rose-500/35 active:scale-[0.99]"
+          >
+            <EyeOff className="h-4 w-4" />
+            <span>立即停止位置共享</span>
+          </button>
+        )}
+
+        <p className="mt-4 rounded-2xl bg-white/5 px-3 py-2 text-[10px] leading-relaxed text-slate-400">
+          说明：当前隐私模式对房间内所有成员统一生效，并同步约束实时定位、Android 后台守护与随拍照片位置。
+        </p>
       </div>
     </div>
   );

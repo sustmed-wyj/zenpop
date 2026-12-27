@@ -35,10 +35,14 @@ import {
   type TrailScenarioId,
 } from '../trailsV3/scenarios';
 import type { TrailSkinId } from '../trails/types';
+import type { MotionSkinV4Id } from '../motionV4/types';
+import { DiscreteMotionLab } from './DiscreteMotionLab';
 
 interface TrailDesignLabProps {
   currentSkin: TrailSkinId;
+  currentMotionSkinV4?: MotionSkinV4Id;
   onApplySkin: (skin: TrailSkinId) => void;
+  onApplyMotionSkinV4?: (skin: MotionSkinV4Id) => void;
   onExit: () => void;
 }
 
@@ -328,7 +332,38 @@ const MapTrailPanel: React.FC<MapTrailPanelProps> = ({
 };
 
 export const TrailDesignLab: React.FC<TrailDesignLabProps> = ({
+  currentSkin,
+  currentMotionSkinV4 = 'auto',
   onApplySkin,
+  onApplyMotionSkinV4,
+  onExit,
+}) => {
+  const [labGeneration, setLabGeneration] = useState<'v4' | 'v3'>('v4');
+
+  if (labGeneration === 'v4') {
+    return (
+      <DiscreteMotionLab
+        currentSkin={currentMotionSkinV4}
+        onApplySkin={(skin) => onApplyMotionSkinV4?.(skin)}
+        onSwitchToLegacyV3={() => setLabGeneration('v3')}
+        onExit={onExit}
+      />
+    );
+  }
+
+  return (
+    <LegacyTrailV3Lab
+      currentSkin={currentSkin}
+      onApplySkin={onApplySkin}
+      onBackToV4={() => setLabGeneration('v4')}
+      onExit={onExit}
+    />
+  );
+};
+
+const LegacyTrailV3Lab: React.FC<TrailDesignLabProps & { onBackToV4: () => void }> = ({
+  onApplySkin,
+  onBackToV4,
   onExit,
 }) => {
   const [selectedScheme, setSelectedScheme] = useState<TrailV3SchemeId>('living-motion');
@@ -533,6 +568,14 @@ export const TrailDesignLab: React.FC<TrailDesignLabProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onBackToV4}
+            className="flex items-center gap-1 rounded-full border border-pink-400/50 bg-pink-500/20 px-2.5 py-1.5 text-[11px] font-bold text-pink-100 hover:bg-pink-500/30"
+          >
+            <span>返回 V4 离散残影</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setCompareMode((v) => !v)}

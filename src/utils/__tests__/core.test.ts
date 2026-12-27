@@ -1,3 +1,5 @@
+﻿import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   computeMidpoint,
@@ -16,9 +18,24 @@ import { matchChineseCity, mergeVisitedCity } from '../cities';
 import { shouldAcceptGpsReading } from '../gpsFilter';
 import { buildAmapNavUrls, buildAmapSearchUrls } from '../amapLinks';
 import { parseBackup, serializeBackup } from '../backup';
-import { compareVersions } from '../../services/updateService';
+import { checkForAppUpdate, compareVersions } from '../../services/updateService';
+import { saveJson } from '../../services/storage';
 import { computeCountdownDays, mergeCoupleRoomState, pickNearestCountdown } from '../roomState';
-import { DEFAULT_PRIVACY_SETTINGS, resolveVisibleLocation } from '../privacy';
+import {
+  DEFAULT_PRIVACY_SETTINGS,
+  resolvePublishableLocation,
+  resolveVisibleLocation,
+  sanitizePhotoLocation,
+} from '../privacy';
+import {
+  computeRoomStorageScope,
+  roomStorageKey,
+} from '../roomStorage';
+import {
+  BATTERY_BADGE_COLORS,
+  contrastRatio,
+  getBatteryBadgeColor,
+} from '../contrast';
 import { buildInviteUrl, decodeInviteCode, encodeInviteCode } from '../invite';
 import { buildIosShortcutGuide } from '../iosShortcut';
 import { matchSavedPlace, updateStayTracker } from '../places';
@@ -29,7 +46,11 @@ import {
   recordDailyInteraction,
   totalTrackDistanceMeters,
 } from '../couple';
-import { mapWeatherCode, wttrCodeToWmoCode } from '../../services/weatherService';
+import {
+  coarsenWeatherCoord,
+  mapWeatherCode,
+  wttrCodeToWmoCode,
+} from '../../services/weatherService';
 import { classifyWeatherFx } from '../../components/WeatherFxOverlay';
 import { updateFriendTrails } from '../trails';
 import { resamplePolyline, smoothTrailPoints } from '../trailRenderer';
@@ -39,8 +60,14 @@ import { evalThinFilmColor } from '../../trails/palettes';
 import { buildTrailSamples } from '../../trails/geometry';
 import { DEFAULT_TRAIL_PARAMS } from '../../trails/types';
 import { PING_AN_ASSET } from '../../landmarks3d/pingAnTower';
+import {
+  ARCHITECTURAL_ASSETS,
+  ARCHITECTURAL_LANDMARK_IDS,
+} from '../../landmarks3d/registry';
+import { DiscreteMotionEmitter } from '../../motionV4/emitter';
+import { DEFAULT_MOTION_V4_PARAMS, resolveAvatarMotionSkin } from '../../motionV4/types';
 import { getArchLightingConfig, resolveAutoTimeOfDay } from '../../landmarks3d/lighting';
-import { selectArchLod } from '../../landmarks3d/customLayer';
+import { areLodBundlesEqual, selectArchLod } from '../../landmarks3d/customLayer';
 import {
   ARCH_VERTEX_STRIDE_FLOATS,
   type ArchStyleId,
@@ -55,7 +82,12 @@ import {
 import { DEFAULT_TRAIL_V3_PARAMS, type GeoTrailPoint } from '../../trailsV3/types';
 import { addVisitedPoint, computeFogStats, coordToCellKey } from '../../services/fogOfWar';
 import { CITY_PRESETS } from '../../services/simulation';
-import { buildPublishableLocation } from '../../services/syncService';
+import {
+  buildPresenceHeartbeat,
+  buildPublishableLocation,
+  DEFAULT_SYNC_CONFIG,
+  getSyncStatus,
+} from '../../services/syncService';
 import type { UserState } from '../../types';
 
 describe('coordTransform', () => {
@@ -114,10 +146,11 @@ describe('privacy Ghost Mode', () => {
     expect(d).toBeLessThan(600);
   });
 
-  it('respects frozen coordinate and per-friend overrides', () => {
+  it('enforces uniform room-level privacy (ignores legacy perFriendOverrides)', () => {
     const frozenAt = { lat: 31.24, lng: 121.49 };
     const settings = {
       ...DEFAULT_PRIVACY_SETTINGS,
+      shareStatus: 'frozen' as const,
       globalMode: 'frozen' as const,
       frozenCoord: frozenAt,
       perFriendOverrides: {
@@ -129,8 +162,26 @@ describe('privacy Ghost Mode', () => {
     expect(globalView.coord).toEqual(frozenAt);
 
     const friendView = resolveVisibleLocation(real, settings, 'tangtang');
-    expect(friendView.mode).toBe('precise');
-    expect(friendView.coord).toEqual(real);
+    expect(friendView.mode).toBe('frozen');
+    expect(friendView.coord).toEqual(frozenAt);
+  });
+
+  it('refuses outbound coordinates when shareStatus is off or frozen lacks anchor', () => {
+    const offRes = resolvePublishableLocation(real, {
+      ...DEFAULT_PRIVACY_SETTINGS,
+      shareStatus: 'off',
+    });
+    expect(offRes.canPublishCoord).toBe(false);
+    expect(offRes.coord).toBeNull();
+
+    const unanchoredFrozen = resolvePublishableLocation(real, {
+      ...DEFAULT_PRIVACY_SETTINGS,
+      shareStatus: 'frozen',
+      globalMode: 'frozen',
+      frozenCoord: null,
+    });
+    expect(unanchoredFrozen.canPublishCoord).toBe(false);
+    expect(unanchoredFrozen.coord).toBeNull();
   });
 });
 
@@ -208,6 +259,8 @@ describe('buildPublishableLocation privacy enforcement', () => {
     gpsStatus: 'real',
     accuracyMeters: 10,
     lastUpdatedMs: 1_700_000_000_000,
+    capturedAtMs: 1_700_000_000_000,
+    locationSource: 'gps',
     placeName: '家',
     placeEmoji: '🏠',
     stayStartMs: 1_699_999_000_000,
@@ -215,17 +268,23 @@ describe('buildPublishableLocation privacy enforcement', () => {
     statusBubbleExpiresAt: 1_700_001_000_000,
   };
 
+  const activePrecisePrivacy = {
+    ...DEFAULT_PRIVACY_SETTINGS,
+    shareStatus: 'precise' as const,
+  };
+
   it('preserves null battery and matched saved place in precise mode', () => {
     const snap = buildPublishableLocation(
       'love520',
       { ...user, battery: null },
-      DEFAULT_PRIVACY_SETTINGS,
+      activePrecisePrivacy,
       1_700_000_000_500,
     );
     expect(snap.battery).toBeNull();
     expect(snap.placeName).toBe('家');
     expect(snap.placeEmoji).toBe('🏠');
     expect(snap.stayStartMs).toBe(1_699_999_000_000);
+    expect(snap.capturedAtMs).toBe(1_700_000_000_000);
   });
 
   it('strips exact speed and offsets coord in blurred mode before publishing', () => {
@@ -234,6 +293,7 @@ describe('buildPublishableLocation privacy enforcement', () => {
       user,
       {
         ...DEFAULT_PRIVACY_SETTINGS,
+        shareStatus: 'blurred',
         globalMode: 'blurred',
         blurRadiusMeters: 1000,
       },
@@ -242,9 +302,11 @@ describe('buildPublishableLocation privacy enforcement', () => {
     expect(snap.privacyMode).toBe('blurred');
     expect(snap.blurRadiusMeters).toBe(1000);
     expect(snap.speedKmh).toBe(0);
+    expect(snap.coord).not.toBeNull();
     expect(snap.coord).not.toEqual(user.coord);
-    expect(distanceMeters(user.coord, snap.coord)).toBeLessThan(600);
+    expect(distanceMeters(user.coord, snap.coord!)).toBeLessThan(600);
     expect(snap.statusBubble).toBe('想你了 💕');
+    expect(snap.placeName).toBe('附近区域');
   });
 
   it('locks coord to frozen point and zeroes speed in frozen mode', () => {
@@ -254,6 +316,7 @@ describe('buildPublishableLocation privacy enforcement', () => {
       user,
       {
         ...DEFAULT_PRIVACY_SETTINGS,
+        shareStatus: 'frozen',
         globalMode: 'frozen',
         frozenCoord,
       },
@@ -262,6 +325,29 @@ describe('buildPublishableLocation privacy enforcement', () => {
     expect(snap.privacyMode).toBe('frozen');
     expect(snap.coord).toEqual(frozenCoord);
     expect(snap.speedKmh).toBe(0);
+  });
+
+  it('blocks demo coordinates and keeps capturedAtMs unchanged on heartbeats', () => {
+    const demoSnap = buildPublishableLocation(
+      'love520',
+      { ...user, locationSource: 'demo', capturedAtMs: null },
+      activePrecisePrivacy,
+      1_700_000_000_500,
+    );
+    expect(demoSnap.coord).toBeNull();
+    expect(demoSnap.shareStatus).toBe('off');
+    expect(demoSnap.capturedAtMs).toBeNull();
+
+    const realSnap = buildPublishableLocation(
+      'love520',
+      user,
+      activePrecisePrivacy,
+      1_700_000_000_500,
+    );
+    const hb = buildPresenceHeartbeat(realSnap, 1_700_003_600_500);
+    expect(hb.capturedAtMs).toBe(1_700_000_000_000);
+    expect(hb.presenceAtMs).toBe(1_700_003_600_500);
+    expect(hb.sentAtMs).toBe(1_700_003_600_500);
   });
 });
 
@@ -788,8 +874,8 @@ describe('weather code normalization & motion trails', () => {
 });
 
 describe('miniature landmarks & universities', () => {
-  it('includes 24 landmarks including the 4 requested universities and iconic towers', () => {
-    expect(MAP_LANDMARKS).toHaveLength(24);
+  it('includes 33 landmarks including the 4 requested universities and iconic skyline towers', () => {
+    expect(MAP_LANDMARKS).toHaveLength(33);
     const names = MAP_LANDMARKS.map((l) => l.name);
     expect(names).toContain('东方明珠塔');
     expect(names).toContain('广州塔');
@@ -1017,5 +1103,757 @@ describe('Living Motion V3.0 trail engine', () => {
       project,
     );
     expect(gone).toHaveLength(0);
+  });
+});
+
+describe('V4 discrete personalized motion engine', () => {
+  const project = (lng: number, lat: number) => ({
+    x: (lng - 114.05) * 40000,
+    y: -(lat - 22.54) * 40000,
+  });
+
+  it('enforces maxAlivePerChar hard cap across long motion sequences', () => {
+    const emitter = new DiscreteMotionEmitter();
+    const params = { ...DEFAULT_MOTION_V4_PARAMS, maxAlivePerChar: 7 };
+    let nowMs = 1000;
+    for (let i = 0; i < 100; i++) {
+      nowMs += 90;
+      const lng = 114.05 + i * 0.00045;
+      const list = emitter.update(
+        [
+          {
+            id: 'c1',
+            name: '糖糖',
+            emoji: '🐱',
+            skin: 'auto',
+            primaryHex: '#f472b6',
+            secondaryHex: '#a855f7',
+            coord: { lat: 22.54, lng },
+            headingDeg: 90,
+            speedKmh: 20,
+          },
+        ],
+        nowMs,
+        project,
+        params,
+      );
+      expect(list.length).toBeLessThanOrEqual(7);
+    }
+    expect(emitter.getParticles('c1').length).toBeGreaterThan(0);
+  });
+
+  it('keeps sibling particles non-collinear and spaced with negative space', () => {
+    const emitter = new DiscreteMotionEmitter();
+    const D = DEFAULT_MOTION_V4_PARAMS.avatarDiameterPx;
+    let nowMs = 1000;
+    for (let i = 0; i < 30; i++) {
+      nowMs += 180;
+      emitter.update(
+        [
+          {
+            id: 'space-test',
+            name: '林林',
+            emoji: '🐰',
+            skin: 'petal',
+            primaryHex: '#34d399',
+            secondaryHex: '#06b6d4',
+            coord: { lat: 22.54, lng: 114.05 + i * 0.0005 },
+            headingDeg: 90,
+            speedKmh: 18,
+          },
+        ],
+        nowMs,
+        project,
+        DEFAULT_MOTION_V4_PARAMS,
+      );
+    }
+    const pts = emitter.getParticles('space-test');
+    expect(pts.length).toBeGreaterThanOrEqual(2);
+    for (const p of pts) {
+      expect(Math.abs(p.offsetPxY)).toBeGreaterThanOrEqual(
+        DEFAULT_MOTION_V4_PARAMS.spreadMinD * D * 0.85,
+      );
+    }
+    const stats = emitter.getSpatialStats();
+    expect(stats.avgSpacingD).toBeGreaterThanOrEqual(DEFAULT_MOTION_V4_PARAMS.minSpacingD * 0.7);
+  });
+
+  it('prevents trail elongation into a long line at high driving speed (46 km/h)', () => {
+    const emitter = new DiscreteMotionEmitter();
+    const params = { ...DEFAULT_MOTION_V4_PARAMS, spanD: 2.1, maxAlivePerChar: 7 };
+    let nowMs = 1000;
+    for (let i = 0; i < 40; i++) {
+      nowMs += 140;
+      emitter.update(
+        [
+          {
+            id: 'fast',
+            name: '阿泽',
+            emoji: '🦊',
+            skin: 'pop',
+            primaryHex: '#fb923c',
+            secondaryHex: '#f43f5e',
+            coord: { lat: 22.54, lng: 114.05 + i * 0.0012 },
+            headingDeg: 90,
+            speedKmh: 46,
+          },
+        ],
+        nowMs,
+        project,
+        params,
+      );
+    }
+    const stats = emitter.getSpatialStats();
+    expect(emitter.getParticles('fast').length).toBeLessThanOrEqual(7);
+    expect(stats.maxSpanD).toBeLessThanOrEqual(params.spanD * 1.15);
+  });
+
+  it('rejects abnormal GPS jumps (> 1.2 km) without spawning bridge particles', () => {
+    const emitter = new DiscreteMotionEmitter();
+    emitter.update(
+      [
+        {
+          id: 'jump',
+          name: '我',
+          emoji: '😎',
+          skin: 'stardust',
+          primaryHex: '#6366f1',
+          secondaryHex: '#ec4899',
+          coord: { lat: 22.54, lng: 114.05 },
+          headingDeg: 90,
+          speedKmh: 20,
+        },
+      ],
+      1000,
+      project,
+    );
+    const afterJump = emitter.update(
+      [
+        {
+          id: 'jump',
+          name: '我',
+          emoji: '😎',
+          skin: 'stardust',
+          primaryHex: '#6366f1',
+          secondaryHex: '#ec4899',
+          coord: { lat: 22.56, lng: 114.08 }, // ~3.8 km jump
+          headingDeg: 90,
+          speedKmh: 20,
+        },
+      ],
+      1400,
+      project,
+    );
+    expect(afterJump).toHaveLength(0);
+  });
+
+  it('stops spawning when stationary and fades active particles cleanly to zero', () => {
+    const emitter = new DiscreteMotionEmitter();
+    let nowMs = 1000;
+    for (let i = 0; i < 12; i++) {
+      nowMs += 200;
+      emitter.update(
+        [
+          {
+            id: 'stop-test',
+            name: '大宇',
+            emoji: '🐻',
+            skin: 'impression',
+            primaryHex: '#fbbf24',
+            secondaryHex: '#10b981',
+            coord: { lat: 22.54, lng: 114.05 + i * 0.00055 },
+            headingDeg: 90,
+            speedKmh: 16,
+          },
+        ],
+        nowMs,
+        project,
+      );
+    }
+    const countBeforeStop = emitter.getParticles('stop-test').length;
+    expect(countBeforeStop).toBeGreaterThan(0);
+
+    const endCoord = { lat: 22.54, lng: 114.05 + 11 * 0.00055 };
+    const afterStopEarly = emitter.update(
+      [
+        {
+          id: 'stop-test',
+          name: '大宇',
+          emoji: '🐻',
+          skin: 'impression',
+          primaryHex: '#fbbf24',
+          secondaryHex: '#10b981',
+          coord: endCoord,
+          headingDeg: 90,
+          speedKmh: 0,
+        },
+      ],
+      nowMs + 100,
+      project,
+    );
+    expect(afterStopEarly.length).toBeLessThanOrEqual(countBeforeStop);
+
+    const afterDecay = emitter.update(
+      [
+        {
+          id: 'stop-test',
+          name: '大宇',
+          emoji: '🐻',
+          skin: 'impression',
+          primaryHex: '#fbbf24',
+          secondaryHex: '#10b981',
+          coord: endCoord,
+          headingDeg: 90,
+          speedKmh: 0,
+        },
+      ],
+      nowMs + DEFAULT_MOTION_V4_PARAMS.lifeMaxMs + 200,
+      project,
+    );
+    expect(afterDecay).toHaveLength(0);
+  });
+
+  it('keeps spawned particle visual properties deterministic across frames', () => {
+    const emitter = new DiscreteMotionEmitter();
+    emitter.update(
+      [
+        {
+          id: 'det',
+          name: '我',
+          emoji: '😎',
+          skin: 'pixel',
+          primaryHex: '#38bdf8',
+          secondaryHex: '#34d399',
+          coord: { lat: 22.54, lng: 114.05 },
+          headingDeg: 90,
+          speedKmh: 20,
+        },
+      ],
+      1000,
+      project,
+    );
+    const list1 = emitter.update(
+      [
+        {
+          id: 'det',
+          name: '我',
+          emoji: '😎',
+          skin: 'pixel',
+          primaryHex: '#38bdf8',
+          secondaryHex: '#34d399',
+          coord: { lat: 22.54, lng: 114.0506 },
+          headingDeg: 90,
+          speedKmh: 20,
+        },
+      ],
+      1350,
+      project,
+    );
+    expect(list1.length).toBeGreaterThan(0);
+    const snap = {
+      id: list1[0].id,
+      sizeD: list1[0].sizeD,
+      variant: list1[0].shapeVariant,
+      rot: list1[0].rotationRad,
+      color: list1[0].colorHex,
+    };
+    const list2 = emitter.update(
+      [
+        {
+          id: 'det',
+          name: '我',
+          emoji: '😎',
+          skin: 'pixel',
+          primaryHex: '#38bdf8',
+          secondaryHex: '#34d399',
+          coord: { lat: 22.54, lng: 114.0508 },
+          headingDeg: 90,
+          speedKmh: 20,
+        },
+      ],
+      1420,
+      project,
+    );
+    const same = list2.find((p) => p.id === snap.id);
+    expect(same).toBeDefined();
+    expect(same?.sizeD).toBe(snap.sizeD);
+    expect(same?.shapeVariant).toBe(snap.variant);
+    expect(same?.rotationRad).toBe(snap.rot);
+    expect(same?.colorHex).toBe(snap.color);
+  });
+
+  it('resolves avatar-matched personal motion skins and respects explicit overrides', () => {
+    expect(resolveAvatarMotionSkin('🐱', 'auto')).toBe('pawprints');
+    expect(resolveAvatarMotionSkin('🦊', 'auto')).toBe('fox-ember');
+    expect(resolveAvatarMotionSkin('🐰', 'auto')).toBe('petal');
+    expect(resolveAvatarMotionSkin('🐼', 'auto')).toBe('bamboo-ink');
+    expect(resolveAvatarMotionSkin('🐻', 'auto')).toBe('impression');
+    expect(resolveAvatarMotionSkin('😎', 'auto')).toBe('stardust');
+    expect(resolveAvatarMotionSkin('🐱', 'pixel')).toBe('pixel');
+  });
+});
+
+describe('33-landmark global 3D asset registry (99 LOD meshes)', () => {
+  it('upgrades 100% of MAP_LANDMARKS (33/33) to valid WebGL1 3D meshes with zero NaNs', () => {
+    expect(MAP_LANDMARKS.length).toBe(33);
+    expect(ARCHITECTURAL_ASSETS.length).toBe(33);
+    expect(ARCHITECTURAL_LANDMARK_IDS.size).toBe(33);
+
+    for (const lm of MAP_LANDMARKS) {
+      expect(ARCHITECTURAL_LANDMARK_IDS.has(lm.id)).toBe(true);
+    }
+
+    let badFloats = 0;
+    let badIndices = 0;
+    let maxVerts = 0;
+    for (const asset of ARCHITECTURAL_ASSETS) {
+      for (const tier of ['far', 'mid', 'near'] as const) {
+        const bundle = asset.buildLod(tier);
+        expect(bundle.solid.vertexCount).toBeGreaterThan(12);
+        expect(bundle.solid.vertexCount).toBeLessThan(65535);
+        expect(bundle.solid.triangleCount).toBeGreaterThanOrEqual(8);
+        expect(bundle.solid.indices.length).toBe(bundle.solid.triangleCount * 3);
+        if (bundle.solid.vertexCount > maxVerts) maxVerts = bundle.solid.vertexCount;
+
+        const verts = bundle.solid.vertices;
+        for (let i = 0; i < verts.length; i++) {
+          if (!Number.isFinite(verts[i])) badFloats++;
+        }
+        const idx = bundle.solid.indices;
+        for (let i = 0; i < idx.length; i++) {
+          if (idx[i] >= bundle.solid.vertexCount) badIndices++;
+        }
+        expect(bundle.shadowVertices.length).toBeGreaterThanOrEqual(20);
+        expect(bundle.shadowIndices.length).toBeGreaterThanOrEqual(6);
+      }
+    }
+    expect(badFloats).toBe(0);
+    expect(badIndices).toBe(0);
+    expect(maxVerts).toBeLessThan(65535);
+  });
+
+  it('preserves Shenzhen Ping An FC 599.1m benchmark intact', () => {
+    expect(PING_AN_ASSET.realHeightMeters).toBe(599.1);
+    const pa = ARCHITECTURAL_ASSETS.find((a) => a.landmarkId === 'lm-pingan-fc');
+    expect(pa?.realHeightMeters).toBe(599.1);
+  });
+
+  it('publishes chosen V4 motionSkinV4 in realtime location snapshots without SQL changes', () => {
+    const snap = buildPublishableLocation(
+      'love520',
+      {
+        id: 'u_me',
+        name: 'wonggin',
+        emoji: '😎',
+        avatarUrl: null,
+        colorFrom: '#6366f1',
+        colorTo: '#ec4899',
+        coord: { lat: 22.54, lng: 114.05 },
+        speedKmh: 12,
+        heading: 90,
+        battery: 85,
+        isCharging: false,
+        isRealGps: true,
+        gpsStatus: 'real',
+        accuracyMeters: 8,
+        lastUpdatedMs: 1000,
+        capturedAtMs: 1000,
+        locationSource: 'gps',
+        placeName: '',
+        placeEmoji: '',
+        stayStartMs: 1000,
+        statusBubble: '',
+        statusBubbleExpiresAt: 0,
+        motionSkinV4: 'petal',
+      },
+      { ...DEFAULT_PRIVACY_SETTINGS, shareStatus: 'precise' },
+      2000,
+    );
+    expect(snap.motionSkinV4).toBe('petal');
+  });
+});
+
+describe('Stage 1 trust core: photo/weather privacy, room isolation, tombstones & honest status', () => {
+  it('defaults photo location to city-level and enforces privacy modes', () => {
+    const exact = { lat: 22.543123, lng: 114.05789 };
+    const cityCenter = { lat: 22.54, lng: 114.05 };
+    const defaultHidden = sanitizePhotoLocation(
+      exact,
+      '某咖啡店',
+      cityCenter,
+      '深圳',
+      { ...DEFAULT_PRIVACY_SETTINGS, shareStatus: 'precise' },
+      false,
+    );
+    expect(defaultHidden.isCoarse).toBe(true);
+    expect(defaultHidden.coord).toEqual(cityCenter);
+
+    const offMode = sanitizePhotoLocation(
+      exact,
+      '某咖啡店',
+      cityCenter,
+      '深圳',
+      { ...DEFAULT_PRIVACY_SETTINGS, shareStatus: 'off' },
+      true,
+    );
+    expect(offMode.isCoarse).toBe(true);
+    expect(offMode.coord).toEqual(cityCenter);
+
+    const preciseOptIn = sanitizePhotoLocation(
+      exact,
+      '某咖啡店',
+      cityCenter,
+      '深圳',
+      { ...DEFAULT_PRIVACY_SETTINGS, shareStatus: 'precise' },
+      true,
+    );
+    expect(preciseOptIn.isCoarse).toBe(false);
+    expect(preciseOptIn.coord).toEqual(exact);
+  });
+
+  it('rounds weather query coordinates to 1 decimal (~11 km city grid)', () => {
+    expect(coarsenWeatherCoord({ lat: 22.543123, lng: 114.05789 })).toEqual({
+      lat: 22.5,
+      lng: 114.1,
+    });
+  });
+
+  it('namespaces room storage strictly by transport, userId, and roomCode', () => {
+    const demoScope = computeRoomStorageScope(DEFAULT_SYNC_CONFIG, 'u1');
+    const roomAScope = computeRoomStorageScope(
+      { enabled: true, transport: 'supabase', roomCode: 'roomA' },
+      'u1',
+    );
+    const roomBScope = computeRoomStorageScope(
+      { enabled: true, transport: 'supabase', roomCode: 'roomB' },
+      'u1',
+    );
+    expect(demoScope).toBe('demo');
+    expect(roomAScope).not.toBe(roomBScope);
+    expect(roomStorageKey(roomAScope, 'chatMessages')).not.toBe(
+      roomStorageKey(roomBScope, 'chatMessages'),
+    );
+  });
+
+  it('keeps deleted countdowns deleted after out-of-order room state merges', () => {
+    const local = {
+      anniversaryDate: null,
+      countdowns: [],
+      bumpMemories: [],
+      hangoutHistory: [],
+      visitedCities: [],
+      deletedCountdownIds: { c_del: 5000 },
+      version: 3,
+      updatedAtMs: 5000,
+    };
+    const staleRemote = {
+      anniversaryDate: null,
+      countdowns: [{ id: 'c_del', title: '已删倒数日', date: '2027-01-01', emoji: '🎉' }],
+      bumpMemories: [],
+      hangoutHistory: [],
+      visitedCities: [],
+      version: 1,
+      updatedAtMs: 1000,
+    };
+    const merged = mergeCoupleRoomState(local, staleRemote);
+    expect(merged.countdowns).toHaveLength(0);
+    expect(merged.deletedCountdownIds?.c_del).toBe(5000);
+    expect(merged.version).toBe(3);
+  });
+
+  it('reports honest connection status instead of claiming connected before handshake', () => {
+    const cfg = {
+      enabled: true,
+      transport: 'supabase' as const,
+      showDemoFriends: false,
+      supabaseUrl: 'https://demo.supabase.co',
+      supabaseAnonKey: 'anon-key',
+      roomCode: 'love520',
+      displayName: '我',
+    };
+    expect(getSyncStatus(cfg).message).not.toContain('已连接');
+    expect(getSyncStatus(cfg, 'connecting').message).toContain('正在连接');
+    expect(getSyncStatus(cfg, 'offline').message).toContain('离线');
+    expect(getSyncStatus(cfg, 'connected').message).toContain('已连接');
+  });
+});
+
+describe('Stage 2 visual truth: V4 anti-fake-motion, camera-pan immunity & WCAG AA contrast', () => {
+  const project = (lng: number, lat: number) => ({
+    x: (lng - 114.05) * 40000,
+    y: -(lat - 22.54) * 40000,
+  });
+
+  it('emits 0 particles when coordinate is stationary even if cached speedKmh > 0', () => {
+    const emitter = new DiscreteMotionEmitter();
+    const fixedCoord = { lat: 22.54, lng: 114.05 };
+    for (let i = 0; i < 20; i++) {
+      const list = emitter.update(
+        [
+          {
+            id: 'stale-speed',
+            name: '糖糖',
+            emoji: '🐱',
+            skin: 'auto',
+            primaryHex: '#f472b6',
+            secondaryHex: '#a855f7',
+            coord: fixedCoord,
+            headingDeg: 90,
+            speedKmh: 6,
+            capturedAtMs: 1000 + i * 250,
+          },
+        ],
+        1000 + i * 250,
+        project,
+      );
+      expect(list).toHaveLength(0);
+    }
+  });
+
+  it('stops spawning and fades to 0 when real displacement stops even while speedKmh stays cached', () => {
+    const emitter = new DiscreteMotionEmitter();
+    let nowMs = 1000;
+    for (let i = 0; i < 10; i++) {
+      nowMs += 200;
+      emitter.update(
+        [
+          {
+            id: 'cached-stop',
+            name: '阿泽',
+            emoji: '🦊',
+            skin: 'auto',
+            primaryHex: '#fb923c',
+            secondaryHex: '#f59e0b',
+            coord: { lat: 22.54, lng: 114.05 + i * 0.0004 },
+            headingDeg: 90,
+            speedKmh: 6,
+            capturedAtMs: nowMs,
+          },
+        ],
+        nowMs,
+        project,
+      );
+    }
+    expect(emitter.getParticles('cached-stop').length).toBeGreaterThan(0);
+
+    const endCoord = { lat: 22.54, lng: 114.05 + 9 * 0.0004 };
+    for (let i = 1; i <= 15; i++) {
+      nowMs += 250; // 3.75s total with ZERO geo displacement while speed stays 6
+      emitter.update(
+        [
+          {
+            id: 'cached-stop',
+            name: '阿泽',
+            emoji: '🦊',
+            skin: 'auto',
+            primaryHex: '#fb923c',
+            secondaryHex: '#f59e0b',
+            coord: endCoord,
+            headingDeg: 90,
+            speedKmh: 6,
+            capturedAtMs: nowMs,
+          },
+        ],
+        nowMs,
+        project,
+      );
+    }
+    expect(emitter.getParticles('cached-stop')).toHaveLength(0);
+  });
+
+  it('never spawns particles from map camera panning alone', () => {
+    const emitter = new DiscreteMotionEmitter();
+    const fixedCoord = { lat: 22.54, lng: 114.05 };
+    for (let i = 0; i < 12; i++) {
+      const panX = i * 45;
+      const panY = i * -18;
+      const list = emitter.update(
+        [
+          {
+            id: 'pan-only',
+            name: '林林',
+            emoji: '🐰',
+            skin: 'petal',
+            primaryHex: '#fb7185',
+            secondaryHex: '#fda4af',
+            coord: fixedCoord,
+            headingDeg: 90,
+            speedKmh: 10,
+            capturedAtMs: 1000 + i * 250,
+          },
+        ],
+        1000 + i * 250,
+        (lng, lat) => {
+          const p = project(lng, lat);
+          return { x: p.x + panX, y: p.y + panY };
+        },
+      );
+      expect(list).toHaveLength(0);
+    }
+  });
+
+  it('refuses to spawn particles when capturedAtMs is stale (> 45s old)', () => {
+    const emitter = new DiscreteMotionEmitter();
+    const list = emitter.update(
+      [
+        {
+          id: 'stale-fix',
+          name: '大宇',
+          emoji: '🐻',
+          skin: 'impression',
+          primaryHex: '#3b82f6',
+          secondaryHex: '#f59e0b',
+          coord: { lat: 22.54, lng: 114.051 },
+          headingDeg: 90,
+          speedKmh: 12,
+          capturedAtMs: 1000,
+        },
+      ],
+      65_000,
+      project,
+    );
+    expect(list).toHaveLength(0);
+  });
+
+  it('meets WCAG 2.2 AA (>= 4.5:1) contrast for every battery badge color against white text', () => {
+    expect(getBatteryBadgeColor(15, false)).toBe(BATTERY_BADGE_COLORS.low);
+    expect(getBatteryBadgeColor(80, true)).toBe(BATTERY_BADGE_COLORS.charging);
+    expect(getBatteryBadgeColor(70, false)).toBe(BATTERY_BADGE_COLORS.normal);
+    expect(getBatteryBadgeColor(null, false)).toBe(BATTERY_BADGE_COLORS.unknown);
+
+    for (const hex of Object.values(BATTERY_BADGE_COLORS)) {
+      expect(contrastRatio(hex, '#ffffff')).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+});
+
+describe('Stage 3 GIS integrity: coordinate SSOT, real-world tower geometry & LOD buffer deduplication', () => {
+  it('keeps all 33 MAP_LANDMARKS coordinates synchronized identically with ARCHITECTURAL_ASSETS', () => {
+    expect(MAP_LANDMARKS).toHaveLength(33);
+    expect(ARCHITECTURAL_ASSETS).toHaveLength(33);
+    for (const lm of MAP_LANDMARKS) {
+      const asset = ARCHITECTURAL_ASSETS.find((a) => a.landmarkId === lm.id);
+      expect(asset).toBeDefined();
+      expect(distanceMeters(lm.coord, asset!.coord)).toBeLessThan(0.01);
+    }
+  });
+
+  it('places Lujiazui, Zhujiang, and Beijing CBD skyline towers at accurate real-world spacing', () => {
+    const byId = (id: string) => MAP_LANDMARKS.find((l) => l.id === id)!.coord;
+    const shToJm = distanceMeters(byId('lm-shanghai-tower'), byId('lm-jinmao'));
+    const shToSwfc = distanceMeters(byId('lm-shanghai-tower'), byId('lm-swfc'));
+    const jmToSwfc = distanceMeters(byId('lm-jinmao'), byId('lm-swfc'));
+    expect(shToJm).toBeGreaterThanOrEqual(140);
+    expect(shToJm).toBeLessThanOrEqual(220);
+    expect(shToSwfc).toBeGreaterThanOrEqual(140);
+    expect(shToSwfc).toBeLessThanOrEqual(230);
+    expect(jmToSwfc).toBeGreaterThanOrEqual(110);
+    expect(jmToSwfc).toBeLessThanOrEqual(190);
+
+    const gzSpan = distanceMeters(byId('lm-gz-ifc'), byId('lm-gz-ctf'));
+    expect(gzSpan).toBeGreaterThanOrEqual(200);
+    expect(gzSpan).toBeLessThanOrEqual(340);
+
+    const bjSpan = distanceMeters(byId('lm-cctv-hq'), byId('lm-china-zun'));
+    expect(bjSpan).toBeGreaterThanOrEqual(260);
+    expect(bjSpan).toBeLessThanOrEqual(340);
+
+    // Ping An FC benchmark unchanged
+    expect(byId('lm-pingan-fc')).toEqual({ lat: 22.53641, lng: 114.05047 });
+    expect(PING_AN_ASSET.realHeightMeters).toBe(599.1);
+  });
+
+  it('detects byte-identical mid/near LOD bundles for GPU buffer deduplication', () => {
+    const pa = ARCHITECTURAL_ASSETS.find((a) => a.landmarkId === 'lm-pingan-fc')!;
+    expect(areLodBundlesEqual(pa.buildLod('mid'), pa.buildLod('near'))).toBe(false);
+
+    let dedupableCount = 0;
+    for (const asset of ARCHITECTURAL_ASSETS) {
+      if (areLodBundlesEqual(asset.buildLod('mid'), asset.buildLod('near'))) {
+        dedupableCount += 1;
+      }
+    }
+    expect(dedupableCount).toBeGreaterThanOrEqual(15);
+  });
+});
+
+describe('stage 4 governance, honesty & storage contracts', () => {
+  it('keeps package.json, public/version.json, and android/app/build.gradle version in sync', () => {
+    const root = process.cwd();
+    const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as {
+      version: string;
+    };
+    const manifest = JSON.parse(readFileSync(resolve(root, 'public/version.json'), 'utf8')) as {
+      version: string;
+      notes: string;
+    };
+    const gradle = readFileSync(resolve(root, 'android/app/build.gradle'), 'utf8');
+    const versionNameMatch = gradle.match(/versionName\s+"([^"]+)"/);
+    const versionCodeMatch = gradle.match(/versionCode\s+(\d+)/);
+
+    expect(pkg.version).toBe('1.8.0');
+    expect(manifest.version).toBe(pkg.version);
+    expect(versionNameMatch?.[1]).toBe(pkg.version);
+    expect(Number(versionCodeMatch?.[1])).toBeGreaterThanOrEqual(10800);
+    expect(manifest.notes).not.toMatch(/Living Motion V3\.0 拖尾视觉系统/);
+  });
+
+  it('reports checked=false honestly when update manifest fetch fails', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      throw new Error('network down');
+    }) as typeof fetch;
+    try {
+      const info = await checkForAppUpdate();
+      expect(info.checked).toBe(false);
+      expect(info.hasUpdate).toBe(false);
+      expect(info.notes).toContain('无法连接');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('removes static hardcoded FPS/score claims from VisualComparisonGallery', () => {
+    const gallery = readFileSync(
+      resolve(process.cwd(), 'src/lab/VisualComparisonGallery.tsx'),
+      'utf8',
+    );
+    expect(gallery).not.toContain('0.10–0.30 ms');
+    expect(gallery).not.toContain('60 FPS · 1 DrawCall');
+    expect(gallery).not.toContain('9.28 ★');
+    expect(gallery).not.toContain('feat/overnight-aesthetic-upgrade');
+  });
+
+  it('returns false from saveJson when localStorage throws QuotaExceededError', async () => {
+    const hadLocalStorage = 'localStorage' in globalThis;
+    const origLocalStorage = (globalThis as { localStorage?: Storage }).localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: () => null,
+        setItem: () => {
+          const err = new Error('quota exceeded');
+          err.name = 'QuotaExceededError';
+          throw err;
+        },
+        removeItem: () => undefined,
+        clear: () => undefined,
+        key: () => null,
+        length: 0,
+      },
+    });
+    try {
+      const ok = await saveJson('zenpop_quota_test', { a: 1 });
+      expect(ok).toBe(false);
+    } finally {
+      if (hadLocalStorage) {
+        Object.defineProperty(globalThis, 'localStorage', {
+          configurable: true,
+          value: origLocalStorage,
+        });
+      } else {
+        delete (globalThis as { localStorage?: Storage }).localStorage;
+      }
+    }
   });
 });

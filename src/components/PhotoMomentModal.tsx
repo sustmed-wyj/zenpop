@@ -7,8 +7,9 @@ import { formatMonthDayTime } from '../utils/couple';
 interface PhotoMomentModalProps {
   open: boolean;
   placeLabel: string;
+  cityName: string;
   onClose: () => void;
-  onPost: (imageUrl: string, caption: string) => void;
+  onPost: (imageUrl: string, caption: string, includeLocation: boolean) => void;
 }
 
 const CAPTION_PRESETS = [
@@ -21,11 +22,13 @@ const CAPTION_PRESETS = [
 export const PhotoMomentModal: React.FC<PhotoMomentModalProps> = ({
   open,
   placeLabel,
+  cityName,
   onClose,
   onPost,
 }) => {
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [caption, setCaption] = useState('');
+  const [includeLocation, setIncludeLocation] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -34,6 +37,7 @@ export const PhotoMomentModal: React.FC<PhotoMomentModalProps> = ({
     if (open) {
       setImageUrl(null);
       setCaption('');
+      setIncludeLocation(false);
       setError(null);
     }
   }, [open]);
@@ -64,7 +68,11 @@ export const PhotoMomentModal: React.FC<PhotoMomentModalProps> = ({
             <h2 className="text-base font-black">📷 随手 po 照片到地图</h2>
             <p className="flex items-center gap-1 text-[11px] text-slate-400">
               <MapPin className="h-3 w-3 text-pink-400" />
-              <span>打卡位置：{placeLabel || '当前坐标'}</span>
+              <span>
+                {includeLocation
+                  ? `附带位置：${placeLabel || cityName}（遵循隐私模式）`
+                  : `默认仅城市级：${cityName || '未附带精确位置'}`}
+              </span>
             </p>
           </div>
           <button
@@ -128,6 +136,16 @@ export const PhotoMomentModal: React.FC<PhotoMomentModalProps> = ({
           className="mt-2.5 w-full rounded-xl border border-white/15 bg-slate-950/60 px-3 py-2.5 text-xs text-white placeholder:text-slate-500 focus:border-pink-400 focus:outline-none"
         />
 
+        <label className="mt-2.5 flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-[11px] text-slate-200">
+          <span>附带打卡位置（默认关闭，仅显示城市）</span>
+          <input
+            type="checkbox"
+            checked={includeLocation}
+            onChange={(e) => setIncludeLocation(e.target.checked)}
+            className="h-4 w-4 accent-pink-500"
+          />
+        </label>
+
         <div className="mt-4 flex gap-2">
           <button
             onClick={onClose}
@@ -138,7 +156,7 @@ export const PhotoMomentModal: React.FC<PhotoMomentModalProps> = ({
           <button
             onClick={() => {
               if (!imageUrl) return;
-              onPost(imageUrl, caption.trim());
+              onPost(imageUrl, caption.trim(), includeLocation);
               onClose();
             }}
             disabled={!imageUrl || busy}
