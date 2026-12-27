@@ -1,9 +1,15 @@
-export const APP_VERSION = '1.7.1';
+export const APP_VERSION =
+  typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.8.0';
+export const BUILD_COMMIT =
+  typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'dev';
+export const BUILD_TIME =
+  typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : '';
 export const DEFAULT_APK_URL =
   'https://github.com/sustmed-wyj/zenpop/releases/latest/download/ZenPop.apk';
 const VERSION_MANIFEST_URL = 'https://sustmed-wyj.github.io/zenpop/version.json';
 
 export interface AppUpdateInfo {
+  checked: boolean;
   currentVersion: string;
   latestVersion: string;
   hasUpdate: boolean;
@@ -43,6 +49,7 @@ export async function checkForAppUpdate(): Promise<AppUpdateInfo> {
       ? json.version.trim()
       : APP_VERSION;
     return {
+      checked: true,
       currentVersion: APP_VERSION,
       latestVersion,
       hasUpdate: compareVersions(latestVersion, APP_VERSION) > 0,
@@ -54,11 +61,12 @@ export async function checkForAppUpdate(): Promise<AppUpdateInfo> {
     };
   } catch {
     return {
+      checked: false,
       currentVersion: APP_VERSION,
       latestVersion: APP_VERSION,
       hasUpdate: false,
       apkUrl: DEFAULT_APK_URL,
-      notes: '暂时无法连接更新源，可点下方直链检查最新版本',
+      notes: '暂时无法连接更新源，请稍后重试或点下方直链查看',
       buildDate: '',
     };
   }

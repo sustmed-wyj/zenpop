@@ -20,7 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import schemaSqlRaw from '../../supabase/schema_v2_secure.sql?raw';
-import { APP_VERSION, DEFAULT_APK_URL } from '../services/updateService';
+import { APP_VERSION, BUILD_COMMIT, DEFAULT_APK_URL } from '../services/updateService';
 import type {
   BackgroundKeepAliveMode,
   BackgroundStatus,
@@ -666,7 +666,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   💾 回忆数据备份与版本更新
                 </div>
                 <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold text-emerald-100">
-                  v{APP_VERSION}
+                  v{APP_VERSION} ({BUILD_COMMIT})
                 </span>
               </div>
 

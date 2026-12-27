@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { ArrowLeft, Building2, Palette, Sparkles, SlidersHorizontal } from 'lucide-react';
 import { TRAIL_V3_ASSETS, TRAIL_V3_THEMES } from '../trailsV3/types';
 import { ARCH_STYLE_META } from '../landmarks3d/types';
+import { ARCHITECTURAL_ASSETS } from '../landmarks3d/registry';
+import { APP_VERSION, BUILD_COMMIT, BUILD_TIME } from '../services/updateService';
 
 interface VisualComparisonGalleryProps {
   onOpenTrailLab: () => void;
@@ -125,19 +127,25 @@ export const VisualComparisonGallery: React.FC<VisualComparisonGalleryProps> = (
 
               <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                 <div className="rounded-2xl border border-white/12 bg-[#141923] p-4">
-                  <div className="text-[11px] font-semibold text-[#cbd5e1]">拖尾引擎实测帧耗（单人）</div>
-                  <div className="mt-1 text-2xl font-bold tabular-nums text-[#f7f4ee]">0.10–0.30 ms</div>
-                  <div className="mt-1 text-[11px] text-emerald-300">60 FPS · 1 DrawCall · 50–110 verts</div>
+                  <div className="text-[11px] font-semibold text-[#cbd5e1]">当前默认运动引擎</div>
+                  <div className="mt-1 text-lg font-bold text-[#f7f4ee]">V4.0 离散运动残影</div>
+                  <div className="mt-1 text-[11px] text-[#cbd5e1]">不预置静态跑分；帧率需在目标手机与实验室实测</div>
                 </div>
                 <div className="rounded-2xl border border-white/12 bg-[#141923] p-4">
-                  <div className="text-[11px] font-semibold text-[#cbd5e1]">多角色同屏（3 人）</div>
-                  <div className="mt-1 text-2xl font-bold tabular-nums text-[#f7f4ee]">0.40–1.00 ms</div>
-                  <div className="mt-1 text-[11px] text-emerald-300">60 FPS · 3 DrawCalls · 152–248 verts</div>
+                  <div className="text-[11px] font-semibold text-[#cbd5e1]">3D 微缩地标资产库</div>
+                  <div className="mt-1 text-lg font-bold tabular-nums text-[#f7f4ee]">
+                    {ARCHITECTURAL_ASSETS.length} 座 3D 微缩地标
+                  </div>
+                  <div className="mt-1 text-[11px] text-[#cbd5e1]">WGS-84 校准 · LOD 缓冲共享 · 2D SVG 回退</div>
                 </div>
                 <div className="rounded-2xl border border-white/12 bg-[#141923] p-4">
-                  <div className="text-[11px] font-semibold text-[#cbd5e1]">独立分支回滚安全</div>
-                  <div className="mt-1 text-lg font-bold text-[#e3cfa6]">feat/overnight-aesthetic-upgrade</div>
-                  <div className="mt-1 text-[11px] text-[#cbd5e1]">未推送远程 · 支持一键切回 main 与 V2 拖尾</div>
+                  <div className="text-[11px] font-semibold text-[#cbd5e1]">构建来源与版本</div>
+                  <div className="mt-1 text-lg font-bold tabular-nums text-[#e3cfa6]">
+                    v{APP_VERSION} · {BUILD_COMMIT}
+                  </div>
+                  <div className="mt-1 text-[11px] text-[#cbd5e1]">
+                    {BUILD_TIME ? `构建日期 ${BUILD_TIME} · ` : ''}分支隔离 · 支持一键回滚
+                  </div>
                 </div>
               </div>
             </>
@@ -147,9 +155,9 @@ export const VisualComparisonGallery: React.FC<VisualComparisonGalleryProps> = (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-base font-bold">人物移动拖尾：V2 薄膜干涉 → V3.0 Living Motion</h2>
+                  <h2 className="text-base font-bold">人物移动特效：V2 → V3 → V4.0（默认离散残影）</h2>
                   <p className="text-xs text-[#cbd5e1]">
-                    直接绑定头像环主题色并消除塑料薄膜高光；在主地图「设置」内可一键在 V3 与 V2 之间切换对照。
+                    主地图默认采用 V4.0 离散运动残影（仅在真实地理位移下触发）；下方列出保留的 V3 连续丝带方案架构，供衣柜/实验室按需对比体验。
                   </p>
                 </div>
                 <button
@@ -162,12 +170,7 @@ export const VisualComparisonGallery: React.FC<VisualComparisonGalleryProps> = (
               </div>
 
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                {[
-                  { meta: TRAIL_V3_ASSETS[0], score: '8.88', perf: '0.10–0.20 ms' },
-                  { meta: TRAIL_V3_ASSETS[1], score: '8.96', perf: '0.10–0.30 ms' },
-                  { meta: TRAIL_V3_ASSETS[2], score: '8.79', perf: '0.10–0.20 ms' },
-                  { meta: TRAIL_V3_ASSETS[3], score: '9.28 ★', perf: '0.10–0.40 ms' },
-                ].map(({ meta, score, perf }) => (
+                {TRAIL_V3_ASSETS.map((meta) => (
                   <div
                     key={meta.id}
                     className={`rounded-2xl border p-4 ${
@@ -176,15 +179,15 @@ export const VisualComparisonGallery: React.FC<VisualComparisonGalleryProps> = (
                         : 'border-white/12 bg-[#141923]'
                     }`}
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <span className="text-sm font-bold">{meta.code}. {meta.name}</span>
-                      <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold tabular-nums text-[#e3cfa6]">
-                        {score} / 10
+                      <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-[#e3cfa6]">
+                        {meta.id === 'living-motion' ? 'V3 主推参考' : 'V3 设计参考方案'}
                       </span>
                     </div>
                     <div className="mt-0.5 text-[11px] text-[#cbd5e1]">{meta.referenceNote} · {meta.enName}</div>
                     <p className="mt-2 text-xs text-[#e2e8f0]">{meta.shortDesc}</p>
-                    <div className="mt-3 text-[11px] font-mono text-emerald-300">实测帧耗：{perf} · 60 FPS</div>
+                    <div className="mt-3 text-[11px] text-[#94a3b8]">性能需在实验室及真机环境下实测验证</div>
                   </div>
                 ))}
               </div>
@@ -195,9 +198,11 @@ export const VisualComparisonGallery: React.FC<VisualComparisonGalleryProps> = (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-base font-bold">3D 地标建筑：深圳平安金融中心（599.1 m）</h2>
+                  <h2 className="text-base font-bold">
+                    3D 地标建筑：全部 {ARCHITECTURAL_ASSETS.length} 座（以平安金融中心 599.1 m 为基准）
+                  </h2>
                   <p className="text-xs text-[#cbd5e1]">
-                    50% 建筑微缩 · 30% 北欧极简 · 20% 印象光影；含南广场双层入口雨棚、水景台、7 道避难带与拉丝钢倒角高光。
+                    50% 建筑微缩 · 30% 北欧极简 · 20% 印象光影；已校准 WGS-84 地理坐标、共享 mid/near LOD 缓冲并提供 WebGL 上下文丢失后的 2D SVG 回退。
                   </p>
                 </div>
                 <button

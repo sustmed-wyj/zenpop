@@ -483,6 +483,7 @@ export class RealtimeSyncClient {
   private supabase: SupabaseClient | null = null;
   private channel: RealtimeChannel | null = null;
   private pollTimer: number | null = null;
+  private peerEmitTimer: number | null = null;
   private peers = new Map<string, Friend>();
   private myUserId: string;
   private config: SyncConfig;
@@ -757,7 +758,19 @@ export class RealtimeSyncClient {
   private upsertPeer(snap: LocationSnapshot): void {
     const prev = this.peers.get(snap.userId);
     this.peers.set(snap.userId, snapshotToFriend(snap, prev, Date.now()));
-    this.emitPeers();
+    this.scheduleEmitPeers();
+  }
+
+  private scheduleEmitPeers(): void {
+    if (typeof window === 'undefined') {
+      this.emitPeers();
+      return;
+    }
+    if (this.peerEmitTimer !== null) return;
+    this.peerEmitTimer = window.setTimeout(() => {
+      this.peerEmitTimer = null;
+      if (!this.closed) this.emitPeers();
+    }, 50);
   }
 
   private emitPeers(): void {
@@ -1499,6 +1512,10 @@ export class RealtimeSyncClient {
     if (this.pollTimer !== null) {
       window.clearInterval(this.pollTimer);
       this.pollTimer = null;
+    }
+    if (this.peerEmitTimer !== null) {
+      window.clearTimeout(this.peerEmitTimer);
+      this.peerEmitTimer = null;
     }
     if (this.bc) {
       try {

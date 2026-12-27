@@ -968,17 +968,31 @@ export function App() {
   }, [friends]);
 
   // Keep latest room state snapshot updated for safe merging (with tombstones)
-  latestRoomStateRef.current = {
-    anniversaryDate: coupleSettings.anniversaryDate,
+  // Only bump updatedAtMs when room-state fields actually change (not on unrelated UI renders).
+  const roomStateUpdatedAtMsRef = useRef<number>(Date.now());
+  useEffect(() => {
+    roomStateUpdatedAtMsRef.current = Date.now();
+    latestRoomStateRef.current = {
+      anniversaryDate: coupleSettings.anniversaryDate,
+      countdowns,
+      bumpMemories,
+      hangoutHistory,
+      visitedCities,
+      deletedCountdownIds,
+      deletedBumpIds,
+      version: roomStateVersion,
+      updatedAtMs: roomStateUpdatedAtMsRef.current,
+    };
+  }, [
+    coupleSettings.anniversaryDate,
     countdowns,
     bumpMemories,
     hangoutHistory,
     visitedCities,
     deletedCountdownIds,
     deletedBumpIds,
-    version: roomStateVersion,
-    updatedAtMs: Date.now(),
-  };
+    roomStateVersion,
+  ]);
 
   // Debounced sync of shared couple room state (anniversary, countdowns, tombstones, memories, cities)
   useEffect(() => {
@@ -1584,8 +1598,10 @@ export function App() {
 
   // Listen to native Android background location callbacks
   useEffect(() => {
+    let disposed = false;
     let cleanup: () => void = () => {};
     listenNativeBackgroundLocation((loc) => {
+      if (disposed) return;
       const coord = { lat: loc.lat, lng: loc.lng };
       if (
         !shouldAcceptGpsReading(lastGoodGpsRef.current, {
@@ -1611,9 +1627,16 @@ export function App() {
       setFogCells((prev) => addVisitedPoint(prev, coord, loc.timestampMs).cells);
       publishSelfNow(false);
     }).then((fn) => {
-      cleanup = fn;
+      if (disposed) {
+        fn();
+      } else {
+        cleanup = fn;
+      }
     });
-    return () => cleanup();
+    return () => {
+      disposed = true;
+      cleanup();
+    };
   }, [publishSelfNow]);
 
   // Real GPS watcher when enabled
@@ -1623,10 +1646,12 @@ export function App() {
       return;
     }
 
+    let active = true;
     setUser((u) => ({ ...u, gpsStatus: 'locating' }));
     let recentered = false;
 
     requestCurrentPosition().then((reading) => {
+      if (!active) return;
       if (reading) {
         recentered = true;
         lastGoodGpsRef.current = { coord: reading.coord, timestampMs: reading.timestampMs };
@@ -1657,6 +1682,7 @@ export function App() {
 
     const stopWatch = startPositionWatch(
       (reading) => {
+        if (!active) return;
         if (
           !shouldAcceptGpsReading(lastGoodGpsRef.current, {
             coord: reading.coord,
@@ -1687,20 +1713,30 @@ export function App() {
         }
       },
       () => {
+        if (!active) return;
         setUser((u) => ({ ...u, isRealGps: false, gpsStatus: 'denied' }));
       },
     );
 
-    return stopWatch;
+    return () => {
+      active = false;
+      stopWatch();
+    };
   }, [useRealGps, flyTo, publishSelfNow, showToast]);
 
-  // Main smooth simulation loop (demo friends + simulated walk / auto-explore)
+  // Main smooth simulation loop (pauses when tab is hidden; drops to 1 Hz when idle)
   useEffect(() => {
-    const dtMs = 200;
+    const needsFastTick = syncConfig.showDemoFriends || autoExplore || isSimWalk;
+    const tickMs = needsFastTick ? 200 : 1000;
     const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
       const now = Date.now();
       setNowMs(now);
-      setDemoFriends((prev) => tickDemoFriends(prev, dtMs / 1000, now));
+      if (syncConfig.showDemoFriends) {
+        setDemoFriends((prev) => tickDemoFriends(prev, tickMs / 1000, now));
+      }
 
       const target = autoExplore
         ? exploreLoopRef.current[exploreIndexRef.current % exploreLoopRef.current.length]
@@ -1743,10 +1779,10 @@ export function App() {
           }));
         }
       }
-    }, dtMs);
+    }, tickMs);
 
     return () => window.clearInterval(timer);
-  }, [autoExplore]);
+  }, [autoExplore, syncConfig.showDemoFriends, isSimWalk]);
 
   // Automatic Bump detection
   useEffect(() => {
@@ -2430,7 +2466,11 @@ export function App() {
     setCheckingUpdate(true);
     try {
       const info = await checkForAppUpdate();
-      if (info.hasUpdate) {
+      if (!info.checked) {
+        const msg = `检查失败：${info.notes}`;
+        setUpdateStatusText(msg);
+        showToast('暂无法连接更新源，请稍后重试');
+      } else if (info.hasUpdate) {
         const msg = `发现新版本 v${info.latestVersion}！${info.notes ? `（${info.notes}）` : ''}点右侧按钮下载更新`;
         setUpdateStatusText(msg);
         showToast(`发现新版本 v${info.latestVersion} 🎉`);
@@ -2734,6 +2774,7 @@ export function App() {
   return (
     <div className={`relative h-full w-full overflow-hidden bg-slate-950 ${isDarkUi ? 'zen-theme-dark' : 'zen-theme-light'} ${shaking ? 'zen-shake' : ''}`}>
       <ZenMap
+        paused={showTrailLab || showLandmarkLab || showGallery}
         mapStyle={mapStyle}
         user={user}
         friends={friends}

@@ -1,4 +1,6 @@
-﻿import { describe, expect, it } from 'vitest';
+﻿import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
 import {
   computeMidpoint,
   distanceMeters,
@@ -16,7 +18,8 @@ import { matchChineseCity, mergeVisitedCity } from '../cities';
 import { shouldAcceptGpsReading } from '../gpsFilter';
 import { buildAmapNavUrls, buildAmapSearchUrls } from '../amapLinks';
 import { parseBackup, serializeBackup } from '../backup';
-import { compareVersions } from '../../services/updateService';
+import { checkForAppUpdate, compareVersions } from '../../services/updateService';
+import { saveJson } from '../../services/storage';
 import { computeCountdownDays, mergeCoupleRoomState, pickNearestCountdown } from '../roomState';
 import {
   DEFAULT_PRIVACY_SETTINGS,
@@ -1771,5 +1774,86 @@ describe('Stage 3 GIS integrity: coordinate SSOT, real-world tower geometry & LO
       }
     }
     expect(dedupableCount).toBeGreaterThanOrEqual(15);
+  });
+});
+
+describe('stage 4 governance, honesty & storage contracts', () => {
+  it('keeps package.json, public/version.json, and android/app/build.gradle version in sync', () => {
+    const root = process.cwd();
+    const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as {
+      version: string;
+    };
+    const manifest = JSON.parse(readFileSync(resolve(root, 'public/version.json'), 'utf8')) as {
+      version: string;
+      notes: string;
+    };
+    const gradle = readFileSync(resolve(root, 'android/app/build.gradle'), 'utf8');
+    const versionNameMatch = gradle.match(/versionName\s+"([^"]+)"/);
+    const versionCodeMatch = gradle.match(/versionCode\s+(\d+)/);
+
+    expect(pkg.version).toBe('1.8.0');
+    expect(manifest.version).toBe(pkg.version);
+    expect(versionNameMatch?.[1]).toBe(pkg.version);
+    expect(Number(versionCodeMatch?.[1])).toBeGreaterThanOrEqual(10800);
+    expect(manifest.notes).not.toMatch(/Living Motion V3\.0 拖尾视觉系统/);
+  });
+
+  it('reports checked=false honestly when update manifest fetch fails', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      throw new Error('network down');
+    }) as typeof fetch;
+    try {
+      const info = await checkForAppUpdate();
+      expect(info.checked).toBe(false);
+      expect(info.hasUpdate).toBe(false);
+      expect(info.notes).toContain('无法连接');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('removes static hardcoded FPS/score claims from VisualComparisonGallery', () => {
+    const gallery = readFileSync(
+      resolve(process.cwd(), 'src/lab/VisualComparisonGallery.tsx'),
+      'utf8',
+    );
+    expect(gallery).not.toContain('0.10–0.30 ms');
+    expect(gallery).not.toContain('60 FPS · 1 DrawCall');
+    expect(gallery).not.toContain('9.28 ★');
+    expect(gallery).not.toContain('feat/overnight-aesthetic-upgrade');
+  });
+
+  it('returns false from saveJson when localStorage throws QuotaExceededError', async () => {
+    const hadLocalStorage = 'localStorage' in globalThis;
+    const origLocalStorage = (globalThis as { localStorage?: Storage }).localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: () => null,
+        setItem: () => {
+          const err = new Error('quota exceeded');
+          err.name = 'QuotaExceededError';
+          throw err;
+        },
+        removeItem: () => undefined,
+        clear: () => undefined,
+        key: () => null,
+        length: 0,
+      },
+    });
+    try {
+      const ok = await saveJson('zenpop_quota_test', { a: 1 });
+      expect(ok).toBe(false);
+    } finally {
+      if (hadLocalStorage) {
+        Object.defineProperty(globalThis, 'localStorage', {
+          configurable: true,
+          value: origLocalStorage,
+        });
+      } else {
+        delete (globalThis as { localStorage?: Storage }).localStorage;
+      }
+    }
   });
 });

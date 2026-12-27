@@ -1,6 +1,6 @@
 {
-  "version": "1.7.1",
+  "version": "1.8.0",
   "buildDate": "2026-12-27",
   "apkUrl": "https://github.com/sustmed-wyj/zenpop/releases/latest/download/ZenPop.apk",
-  "notes": "Living Motion V3.0 拖尾视觉系统与真实地图12场景对比实验室（?lab=trails）"
+  "notes": "房间隔离与位置可信度内核、V4.0 默认离散运动残影、33 座 3D 地标 WGS-84 校准与省电降帧优化"
 }

@@ -94,6 +94,7 @@ interface ZenMapProps {
   onMapReady?: () => void;
   onTileFallback?: (reason: 'offline' | 'tiles' | 'webgl') => void;
   onTileHealthy?: () => void;
+  paused?: boolean;
   getFriendScreenPosRef: React.MutableRefObject<((friendId: string) => { x: number; y: number } | null) | null>;
 }
 
@@ -478,6 +479,7 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   onMapReady,
   onTileFallback,
   onTileHealthy,
+  paused = false,
   getFriendScreenPosRef,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -899,19 +901,48 @@ export const ZenMap: React.FC<ZenMapProps> = ({
         return Boolean(stoppedAt && Date.now() - stoppedAt <= 4600);
       }));
   useEffect(() => {
+    if (paused) {
+      return;
+    }
     if (!hasActiveTrailFriend) {
       drawTrails();
       return;
     }
     let rafId = 0;
+    const stopLoop = () => {
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
     const tick = (nowMs: number) => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        rafId = 0;
+        return;
+      }
       drawTrails(nowMs / 1000);
       rafId = window.requestAnimationFrame(tick);
     };
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
+    const startLoop = () => {
+      if (rafId !== 0) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      rafId = window.requestAnimationFrame(tick);
+    };
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') {
+        stopLoop();
+      } else {
+        startLoop();
+      }
+    };
+    startLoop();
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => {
+      stopLoop();
+      document.removeEventListener('visibilitychange', onVisChange);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasActiveTrailFriend, rainbowTrailsEnabled, reducedMotion, trailSkin, trailEngineMode, trailV3Scheme, motionSkinV4]);
+  }, [hasActiveTrailFriend, rainbowTrailsEnabled, reducedMotion, trailSkin, trailEngineMode, trailV3Scheme, motionSkinV4, paused]);
 
   const syncOverlays = () => {
     const map = mapRef.current;
