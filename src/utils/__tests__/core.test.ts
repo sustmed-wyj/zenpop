@@ -64,7 +64,7 @@ import {
 import { DiscreteMotionEmitter } from '../../motionV4/emitter';
 import { DEFAULT_MOTION_V4_PARAMS, resolveAvatarMotionSkin } from '../../motionV4/types';
 import { getArchLightingConfig, resolveAutoTimeOfDay } from '../../landmarks3d/lighting';
-import { selectArchLod } from '../../landmarks3d/customLayer';
+import { areLodBundlesEqual, selectArchLod } from '../../landmarks3d/customLayer';
 import {
   ARCH_VERTEX_STRIDE_FLOATS,
   type ArchStyleId,
@@ -1721,5 +1721,55 @@ describe('Stage 2 visual truth: V4 anti-fake-motion, camera-pan immunity & WCAG 
     for (const hex of Object.values(BATTERY_BADGE_COLORS)) {
       expect(contrastRatio(hex, '#ffffff')).toBeGreaterThanOrEqual(4.5);
     }
+  });
+});
+
+describe('Stage 3 GIS integrity: coordinate SSOT, real-world tower geometry & LOD buffer deduplication', () => {
+  it('keeps all 33 MAP_LANDMARKS coordinates synchronized identically with ARCHITECTURAL_ASSETS', () => {
+    expect(MAP_LANDMARKS).toHaveLength(33);
+    expect(ARCHITECTURAL_ASSETS).toHaveLength(33);
+    for (const lm of MAP_LANDMARKS) {
+      const asset = ARCHITECTURAL_ASSETS.find((a) => a.landmarkId === lm.id);
+      expect(asset).toBeDefined();
+      expect(distanceMeters(lm.coord, asset!.coord)).toBeLessThan(0.01);
+    }
+  });
+
+  it('places Lujiazui, Zhujiang, and Beijing CBD skyline towers at accurate real-world spacing', () => {
+    const byId = (id: string) => MAP_LANDMARKS.find((l) => l.id === id)!.coord;
+    const shToJm = distanceMeters(byId('lm-shanghai-tower'), byId('lm-jinmao'));
+    const shToSwfc = distanceMeters(byId('lm-shanghai-tower'), byId('lm-swfc'));
+    const jmToSwfc = distanceMeters(byId('lm-jinmao'), byId('lm-swfc'));
+    expect(shToJm).toBeGreaterThanOrEqual(140);
+    expect(shToJm).toBeLessThanOrEqual(220);
+    expect(shToSwfc).toBeGreaterThanOrEqual(140);
+    expect(shToSwfc).toBeLessThanOrEqual(230);
+    expect(jmToSwfc).toBeGreaterThanOrEqual(110);
+    expect(jmToSwfc).toBeLessThanOrEqual(190);
+
+    const gzSpan = distanceMeters(byId('lm-gz-ifc'), byId('lm-gz-ctf'));
+    expect(gzSpan).toBeGreaterThanOrEqual(200);
+    expect(gzSpan).toBeLessThanOrEqual(340);
+
+    const bjSpan = distanceMeters(byId('lm-cctv-hq'), byId('lm-china-zun'));
+    expect(bjSpan).toBeGreaterThanOrEqual(260);
+    expect(bjSpan).toBeLessThanOrEqual(340);
+
+    // Ping An FC benchmark unchanged
+    expect(byId('lm-pingan-fc')).toEqual({ lat: 22.53641, lng: 114.05047 });
+    expect(PING_AN_ASSET.realHeightMeters).toBe(599.1);
+  });
+
+  it('detects byte-identical mid/near LOD bundles for GPU buffer deduplication', () => {
+    const pa = ARCHITECTURAL_ASSETS.find((a) => a.landmarkId === 'lm-pingan-fc')!;
+    expect(areLodBundlesEqual(pa.buildLod('mid'), pa.buildLod('near'))).toBe(false);
+
+    let dedupableCount = 0;
+    for (const asset of ARCHITECTURAL_ASSETS) {
+      if (areLodBundlesEqual(asset.buildLod('mid'), asset.buildLod('near'))) {
+        dedupableCount += 1;
+      }
+    }
+    expect(dedupableCount).toBeGreaterThanOrEqual(15);
   });
 });

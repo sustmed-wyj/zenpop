@@ -92,7 +92,8 @@ interface ZenMapProps {
   onSelectLandmark: (landmark: MapLandmark) => void;
   onMapClickCoord: (wgsCoord: LatLng) => void;
   onMapReady?: () => void;
-  onTileFallback?: () => void;
+  onTileFallback?: (reason: 'offline' | 'tiles' | 'webgl') => void;
+  onTileHealthy?: () => void;
   getFriendScreenPosRef: React.MutableRefObject<((friendId: string) => { x: number; y: number } | null) | null>;
 }
 
@@ -475,6 +476,8 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   onSelectLandmark,
   onMapClickCoord,
   onMapReady,
+  onTileFallback,
+  onTileHealthy,
   getFriendScreenPosRef,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -499,6 +502,8 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   const hangoutMarkerRef = useRef<maplibregl.Marker | null>(null);
   const pingMarkersRef = useRef<Map<number, maplibregl.Marker>>(new Map());
   const currentStyleRef = useRef<MapStyleId>(mapStyle);
+  const webglLostRef = useRef(false);
+  const tileErrorTimesRef = useRef<number[]>([]);
   const reducedMotion = usePrefersReducedMotion();
   const reducedMotionRef = useRef(reducedMotion);
   reducedMotionRef.current = reducedMotion;
@@ -1204,10 +1209,50 @@ export const ZenMap: React.FC<ZenMapProps> = ({
       const wrapEl = wrapperRef.current;
       if (!wrapEl) return;
       const z = map.getZoom();
+      const canShow3d =
+        z >= 10.2 && !webglLostRef.current && Boolean(archLayerRef.current?.isReady());
       wrapEl.classList.toggle('zen-hide-landmarks', z < 5.5);
-      wrapEl.classList.toggle('zen-landmarks-far-lod', z < 10.2);
-      wrapEl.classList.toggle('zen-landmarks-3d-active', z >= 10.2);
+      wrapEl.classList.toggle('zen-landmarks-far-lod', !canShow3d);
+      wrapEl.classList.toggle('zen-landmarks-3d-active', canShow3d);
     };
+
+    const canvasEl = map.getCanvas();
+    const handleContextLost = (e: Event) => {
+      e.preventDefault();
+      webglLostRef.current = true;
+      syncLandmarkZoomClass();
+      onTileFallback?.('webgl');
+    };
+    const handleContextRestored = () => {
+      webglLostRef.current = false;
+      ensureArchLayerAttached();
+      syncLandmarkZoomClass();
+      onTileHealthy?.();
+    };
+    canvasEl.addEventListener('webglcontextlost', handleContextLost);
+    canvasEl.addEventListener('webglcontextrestored', handleContextRestored);
+
+    map.on('error', (ev) => {
+      const msg = String((ev as { error?: { message?: string } })?.error?.message ?? '');
+      if (/tile|fetch|network|failed|load/i.test(msg)) {
+        const now = Date.now();
+        const recent = tileErrorTimesRef.current.filter((t) => now - t < 8000);
+        recent.push(now);
+        tileErrorTimesRef.current = recent;
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          onTileFallback?.('offline');
+        } else if (recent.length >= 3) {
+          onTileFallback?.('tiles');
+        }
+      }
+    });
+
+    map.on('sourcedata', (ev) => {
+      if (ev.isSourceLoaded && ev.sourceId && /amap|carto/i.test(ev.sourceId)) {
+        tileErrorTimesRef.current = [];
+        onTileHealthy?.();
+      }
+    });
 
     map.on('load', () => {
       ensureArchLayerAttached();
@@ -1220,9 +1265,12 @@ export const ZenMap: React.FC<ZenMapProps> = ({
 
     map.on('style.load', () => {
       ensureArchLayerAttached();
+      syncLandmarkZoomClass();
     });
 
     map.on('styledata', () => {
+      ensureArchLayerAttached();
+      syncLandmarkZoomClass();
       syncOverlays();
       drawFog();
       drawTrails();
@@ -1284,6 +1332,8 @@ export const ZenMap: React.FC<ZenMapProps> = ({
       motionV4EngineRef.current?.destroy();
       motionV4EngineRef.current = null;
       archLayerRef.current = null;
+      canvasEl.removeEventListener('webglcontextlost', handleContextLost);
+      canvasEl.removeEventListener('webglcontextrestored', handleContextRestored);
       trailLayer.remove();
       map.remove();
       mapRef.current = null;
@@ -1296,8 +1346,14 @@ export const ZenMap: React.FC<ZenMapProps> = ({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || currentStyleRef.current === mapStyle) return;
+    const prevStyle = currentStyleRef.current;
+    const curCenter = map.getCenter();
+    const wgsCenter = fromMapCoord({ lat: curCenter.lat, lng: curCenter.lng }, prevStyle);
+    const nextCenter = toMapCoord(wgsCenter, mapStyle);
     currentStyleRef.current = mapStyle;
-    map.setStyle(buildMapStyleSpec(mapStyle));
+    // Use diff: false so MapLibre cleanly tears down and emits style.load to re-attach the 3D custom layer
+    map.setStyle(buildMapStyleSpec(mapStyle), { diff: false });
+    map.jumpTo({ center: [nextCenter.lng, nextCenter.lat] });
   }, [mapStyle]);
 
   useEffect(() => {

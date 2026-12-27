@@ -294,14 +294,15 @@ export const MAP_LANDMARKS: MapLandmark[] = [
     accent: '#06b6d4',
   },
 
-  // === 9 Additional Iconic Skyline Landmarks (Batches 1–4, WGS-84) ===
+  // === 9 Additional Iconic Skyline Landmarks (Batches 1–4, canonical WGS-84 verified) ===
   {
     id: 'lm-swfc',
     name: '上海环球金融中心',
     city: '上海',
     kind: 'landmark',
     artId: 'swfc',
-    coord: { lat: 31.23453, lng: 121.5077 },
+    // Source: Wikidata Q80852 (WGS-84; fixes ~525m GCJ-as-WGS error)
+    coord: { lat: 31.23667, lng: 121.50278 },
     tagline: '陆家嘴三件套 · 492m 标志性梯形天门',
     accent: '#3b82f6',
   },
@@ -311,7 +312,8 @@ export const MAP_LANDMARKS: MapLandmark[] = [
     city: '上海',
     kind: 'landmark',
     artId: 'jinmao',
-    coord: { lat: 31.23529, lng: 121.50576 },
+    // Source: OSM way/376075961 (WGS-84; fixes ~467m GCJ-as-WGS error)
+    coord: { lat: 31.23725, lng: 121.50142 },
     tagline: '420.5m 现代宝塔 · 八层收分钢铝韵律',
     accent: '#64748b',
   },
@@ -321,7 +323,8 @@ export const MAP_LANDMARKS: MapLandmark[] = [
     city: '深圳',
     kind: 'landmark',
     artId: 'kk100',
-    coord: { lat: 22.54396, lng: 114.10164 },
+    // Source: Wikidata Q1470046 (WGS-84; fixes ~208m offset)
+    coord: { lat: 22.54583, lng: 114.10156 },
     tagline: '罗湖天际线 · 441.8m 流线喷泉穹顶',
     accent: '#0ea5e9',
   },
@@ -331,7 +334,8 @@ export const MAP_LANDMARKS: MapLandmark[] = [
     city: '深圳',
     kind: 'landmark',
     artId: 'shun_hing',
-    coord: { lat: 22.54275, lng: 114.1069 },
+    // Source: Wikipedia / Wikidata Shun Hing Square (WGS-84; fixes ~302m offset)
+    coord: { lat: 22.54528, lng: 114.10583 },
     tagline: '384m 经典双塔尖 · 深圳速度历史符号',
     accent: '#38bdf8',
   },
@@ -341,7 +345,8 @@ export const MAP_LANDMARKS: MapLandmark[] = [
     city: '深圳',
     kind: 'landmark',
     artId: 'sz_civic',
-    coord: { lat: 22.54308, lng: 114.05966 },
+    // Source: Wikidata Q11059491 (WGS-84; fixes ~630m GCJ-as-WGS error)
+    coord: { lat: 22.54613, lng: 114.05449 },
     tagline: '大鹏展翅 · 486m 跨度金色曲面巨顶',
     accent: '#d97706',
   },
@@ -351,7 +356,8 @@ export const MAP_LANDMARKS: MapLandmark[] = [
     city: '广州',
     kind: 'landmark',
     artId: 'gz_ctf',
-    coord: { lat: 23.11972, lng: 113.3282 },
+    // Source: Wikidata Q168575 (WGS-84; fixes ~784m offset)
+    coord: { lat: 23.12028, lng: 113.32056 },
     tagline: '广州东塔 · 530m 四段退台陶土立面',
     accent: '#b45309',
   },
@@ -361,7 +367,8 @@ export const MAP_LANDMARKS: MapLandmark[] = [
     city: '广州',
     kind: 'landmark',
     artId: 'gz_ifc',
-    coord: { lat: 23.11776, lng: 113.32346 },
+    // Source: Wikidata Q1043438 (WGS-84; fixes ~621m GCJ-as-WGS error)
+    coord: { lat: 23.12035, lng: 113.31808 },
     tagline: '广州西塔 · 438.6m 水晶三角斜交网格',
     accent: '#60a5fa',
   },
@@ -371,7 +378,8 @@ export const MAP_LANDMARKS: MapLandmark[] = [
     city: '北京',
     kind: 'landmark',
     artId: 'cctv_hq',
-    coord: { lat: 39.91547, lng: 116.4638 },
+    // Source: Wikidata Q241530 (WGS-84; fixes ~538m GCJ-as-WGS error)
+    coord: { lat: 39.91347, lng: 116.45805 },
     tagline: '北京 CBD · 234m 三维倾斜悬挑闭环',
     accent: '#64748b',
   },
@@ -381,7 +389,8 @@ export const MAP_LANDMARKS: MapLandmark[] = [
     city: '北京',
     kind: 'landmark',
     artId: 'china_zun',
-    coord: { lat: 39.91251, lng: 116.46624 },
+    // Source: Wikidata Q15110935 (WGS-84; fixes ~523m GCJ-as-WGS error)
+    coord: { lat: 39.91139, lng: 116.46028 },
     tagline: '528m 北京之巅 · 礼器「尊」收腰外敞',
     accent: '#0284c7',
   },

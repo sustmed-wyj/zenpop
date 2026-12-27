@@ -134,6 +134,30 @@ export function selectArchLod(zoom: number): ArchLodTier {
   return 'near';
 }
 
+function typedArraysEqual(
+  a: Float32Array | Uint16Array,
+  b: Float32Array | Uint16Array,
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+/** Exact equality check so byte-identical LOD tiers share a single CPU bundle & GPU VBO/IBO. */
+export function areLodBundlesEqual(
+  a: ArchitecturalLodBundle,
+  b: ArchitecturalLodBundle,
+): boolean {
+  return (
+    typedArraysEqual(a.solid.vertices, b.solid.vertices) &&
+    typedArraysEqual(a.solid.indices, b.solid.indices) &&
+    typedArraysEqual(a.shadowVertices, b.shadowVertices) &&
+    typedArraysEqual(a.shadowIndices, b.shadowIndices)
+  );
+}
+
 export class ArchitecturalLandmarkLayer implements CustomLayerInterface {
   readonly id = 'zen-3d-landmarks';
   readonly type = 'custom' as const;
@@ -163,6 +187,18 @@ export class ArchitecturalLandmarkLayer implements CustomLayerInterface {
 
   getActiveLod(): ArchLodTier {
     return this.activeLod;
+  }
+
+  /** True only when the WebGL solid shader program successfully compiled and linked. */
+  isReady(): boolean {
+    return Boolean(this.solidProg);
+  }
+
+  getGpuCacheStats(): { entries: number; uniqueBuffers: number } {
+    return {
+      entries: this.gpuCache.size,
+      uniqueBuffers: new Set(this.gpuCache.values()).size,
+    };
   }
 
   updateConfig(partial: Partial<ArchLayerConfig>): void {
@@ -236,9 +272,34 @@ export class ArchitecturalLandmarkLayer implements CustomLayerInterface {
     if (existing) return existing;
 
     let bundle = this.cpuCache.get(key);
+    const otherTiers: ArchLodTier[] = ['far', 'mid', 'near'].filter(
+      (t) => t !== tier,
+    ) as ArchLodTier[];
+
     if (!bundle) {
       bundle = asset.buildLod(tier);
+      // Reuse byte-identical sibling tier (e.g. mid === near on 19/33 assets) to eliminate duplicate GPU memory
+      for (const otherTier of otherTiers) {
+        const otherKey = `${asset.landmarkId}:${otherTier}`;
+        const otherBundle = this.cpuCache.get(otherKey);
+        if (otherBundle && areLodBundlesEqual(otherBundle, bundle)) {
+          bundle = otherBundle;
+          break;
+        }
+      }
       this.cpuCache.set(key, bundle);
+    }
+
+    // Even after a style reload clears gpuCache, reuse sibling GPU buffers if cpuCache already shares the same bundle
+    for (const otherTier of otherTiers) {
+      const otherKey = `${asset.landmarkId}:${otherTier}`;
+      if (this.cpuCache.get(otherKey) === bundle) {
+        const otherGpu = this.gpuCache.get(otherKey);
+        if (otherGpu) {
+          this.gpuCache.set(key, otherGpu);
+          return otherGpu;
+        }
+      }
     }
 
     const solidVbo = gl.createBuffer();
@@ -451,7 +512,8 @@ export class ArchitecturalLandmarkLayer implements CustomLayerInterface {
   }
 
   onRemove(_map: maplibregl.Map, gl: WebGLRenderingContext | WebGL2RenderingContext): void {
-    this.gpuCache.forEach((gpu) => {
+    const uniqueGpu = new Set(this.gpuCache.values());
+    uniqueGpu.forEach((gpu) => {
       gl.deleteBuffer(gpu.solidVbo);
       gl.deleteBuffer(gpu.solidIbo);
       gl.deleteBuffer(gpu.shadowVbo);

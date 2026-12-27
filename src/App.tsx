@@ -316,6 +316,7 @@ export function App() {
   const [roomStateVersion, setRoomStateVersion] = useState(1);
   const [pendingInvite, setPendingInvite] = useState<InvitePayload | null>(null);
   const [connectionState, setConnectionState] = useState<ConnectionState>('idle');
+  const [mapHealthIssue, setMapHealthIssue] = useState<'offline' | 'tiles' | 'webgl' | null>(null);
   const [autoDayNightMap, setAutoDayNightMap] = useState(false);
   const [friendTrails, setFriendTrails] = useState<Record<string, TrailPoint[]>>({});
   const [showLandmarks, setShowLandmarks] = useState(true);
@@ -496,7 +497,18 @@ export function App() {
     client.publishLocation(snap, persistToDb).catch(() => undefined);
   }, []);
 
-  // Load persisted preferences + auto-join `?invite=` URL parameter on mount
+  useEffect(() => {
+    const handleOffline = () => setMapHealthIssue('offline');
+    const handleOnline = () => setMapHealthIssue((cur) => (cur === 'offline' ? null : cur));
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, []);
+
+  // Load persisted preferences + check ?invite= URL parameter on mount
   useEffect(() => {
     let alive = true;
     (async () => {
@@ -2766,8 +2778,46 @@ export function App() {
           flyTo(lm.coord, 14.8);
         }}
         onMapClickCoord={handleMapClickCoord}
+        onTileFallback={(reason) => setMapHealthIssue(reason)}
+        onTileHealthy={() => setMapHealthIssue((cur) => (cur === 'tiles' || cur === 'offline' ? null : cur))}
         getFriendScreenPosRef={getFriendScreenPosRef}
       />
+
+      {mapHealthIssue && (
+        <div className="pointer-events-none fixed left-0 right-0 top-[112px] z-40 flex justify-center px-3">
+          <div className="pointer-events-auto aa-hud-pill flex max-w-sm items-center gap-2 rounded-full border-amber-400/50 px-3 py-1.5 text-[11px] font-bold">
+            <span>
+              {mapHealthIssue === 'offline'
+                ? '📡 当前网络离线 · 好友与地点列表仍可查看'
+                : mapHealthIssue === 'webgl'
+                  ? '🧩 3D 渲染已自动降级为 2D 地标图标'
+                  : '🗺️ 底图瓦片加载异常'}
+            </span>
+            {mapHealthIssue === 'tiles' && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next: MapStyleId = mapStyle === 'osm-global' ? 'amap-vivid' : 'osm-global';
+                  setMapStyle(next);
+                  setMapHealthIssue(null);
+                  showToast(next === 'osm-global' ? '已切换备用全球底图' : '已切回高德底图');
+                }}
+                className="shrink-0 rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-black text-slate-950"
+              >
+                切换备用底图
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setMapHealthIssue(null)}
+              aria-label="关闭提示"
+              className="shrink-0 rounded-full bg-white/15 px-1.5 py-0.5 text-[10px]"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      )}
 
       <WeatherFxOverlay weather={myWeather} enabled={weatherFxEnabled} />
 
