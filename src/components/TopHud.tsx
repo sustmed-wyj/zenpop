@@ -9,6 +9,7 @@ import {
   Navigation,
   Settings,
   Shield,
+  Shirt,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -48,6 +49,7 @@ interface TopHudProps {
   onCycleMapStyle: () => void;
   onTogglePitch3d: () => void;
   onToggleSound: () => void;
+  onOpenWardrobe: () => void;
   onOpenSettings: () => void;
   onOpenTimeline: () => void;
   onWeatherTap: () => void;
@@ -84,6 +86,7 @@ export const TopHud: React.FC<TopHudProps> = ({
   onCycleMapStyle,
   onTogglePitch3d,
   onToggleSound,
+  onOpenWardrobe,
   onOpenSettings,
   onOpenTimeline,
   onWeatherTap,
@@ -276,6 +279,15 @@ export const TopHud: React.FC<TopHudProps> = ({
             }`}
           >
             <CloudFog className="h-[18px] w-[18px]" />
+          </button>
+
+          <button
+            onClick={onOpenWardrobe}
+            title="装扮、残影皮肤与 3D 地标"
+            aria-label="装扮与氛围特效"
+            className="aa-hud-pill flex h-9 w-9 items-center justify-center rounded-full hover:scale-105 active:scale-95"
+          >
+            <Shirt className="h-[18px] w-[18px]" />
           </button>
 
           <button

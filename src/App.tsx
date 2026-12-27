@@ -8,6 +8,7 @@ import { BumpModal } from './components/BumpModal';
 import { PrivacyModal } from './components/PrivacyModal';
 import { FogStatsSheet } from './components/FogStatsSheet';
 import { SettingsModal } from './components/SettingsModal';
+import { WardrobeModal } from './components/WardrobeModal';
 import { ProfileModal } from './components/ProfileModal';
 import { BubbleComposer } from './components/BubbleComposer';
 import { ChatDrawer } from './components/ChatDrawer';
@@ -249,6 +250,7 @@ export function App() {
   const [useRealGps, setUseRealGps] = useState(false);
 
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
+  const [showWardrobeModal, setShowWardrobeModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showBubbleComposer, setShowBubbleComposer] = useState(false);
@@ -2518,6 +2520,7 @@ export function App() {
           });
         }}
         onToggleSound={handleToggleSound}
+        onOpenWardrobe={() => setShowWardrobeModal(true)}
         onOpenSettings={() => setShowSettingsModal(true)}
         onOpenTimeline={() => setShowTimelineModal(true)}
         onWeatherTap={() => {
@@ -2696,109 +2699,12 @@ export function App() {
         bgStatus={bgStatus}
         bgEnabled={bgEnabled}
         bgMode={bgMode}
-        shakeEnabled={shakeEnabled}
-        weatherFxEnabled={weatherFxEnabled}
-        geofenceAlertsEnabled={geofenceAlertsEnabled}
         onClose={() => setShowSettingsModal(false)}
         onSelectCity={handleSelectCity}
         onToggleRealGps={setUseRealGps}
         onUpdateSyncConfig={setSyncConfig}
         onToggleBgKeepAlive={setBgEnabled}
         onChangeBgMode={setBgMode}
-        onToggleShake={async (next) => {
-          if (next) {
-            const ok = await requestShakePermission();
-            if (!ok) {
-              showToast('当前设备/浏览器不支持或拒绝了摇一摇传感器权限');
-            }
-          }
-          setShakeEnabled(next);
-          showToast(next ? '已开启摇一摇感应 📱' : '已关闭摇一摇感应');
-        }}
-        onSimulateShake={() => {
-          setShowSettingsModal(false);
-          handleShakeAction();
-        }}
-        onToggleWeatherFx={(next) => {
-          setWeatherFxEnabled(next);
-          showToast(next ? '已开启天气动态氛围特效 🌧️' : '已关闭天气动态氛围特效');
-        }}
-        onToggleGeofenceAlerts={(next) => {
-          setGeofenceAlertsEnabled(next);
-          showToast(next ? '已开启安全到达 / 靠近提醒 🔔' : '已关闭电子围栏提醒');
-        }}
-        autoDayNightMap={autoDayNightMap}
-        showLandmarks={showLandmarks}
-        archStyle={archStyle}
-        archLighting={archLighting}
-        rainbowTrailsEnabled={rainbowTrailsEnabled}
-        trailSkin={trailSkin}
-        trailEngineMode={trailEngineMode}
-        trailV3Scheme={trailV3Scheme}
-        motionSkinV4={motionSkinV4}
-        onToggleTrailEngineMode={(mode) => {
-          setTrailEngineMode(mode);
-          showToast(
-            mode === 'v4'
-              ? '已切换至 V4 离散个性化残影 ✨'
-              : mode === 'v3'
-                ? '已切回 V3.0 连续丝带（旧版对照）'
-                : '已切回 V2.0 薄膜拖尾（旧版对照）',
-          );
-        }}
-        onSelectTrailV3Scheme={(scheme) => {
-          setTrailV3Scheme(scheme);
-          setTrailEngineMode('v3');
-          setRainbowTrailsEnabled(true);
-          const meta = getTrailV3Asset(scheme);
-          showToast(`已切换 V3 拖尾：${meta.code}. ${meta.name}`);
-        }}
-        onSelectMotionSkinV4={(skin) => {
-          setMotionSkinV4(skin);
-          setTrailEngineMode('v4');
-          setRainbowTrailsEnabled(true);
-          const meta = getMotionSkinV4Meta(skin);
-          showToast(`已切换 V4 残影：${meta.previewGlyph} ${meta.name}`);
-        }}
-        onOpenGallery={() => setShowGallery(true)}
-        onToggleAutoDayNightMap={(next) => {
-          setAutoDayNightMap(next);
-          showToast(next ? '已开启昼夜自动切地图 🌇' : '已关闭昼夜自动切地图');
-        }}
-        onToggleShowLandmarks={(next) => {
-          setShowLandmarks(next);
-          showToast(next ? '已显示 3D 建筑地标与高校建筑 🏛️' : '已隐藏地标建筑');
-        }}
-        onSelectArchStyle={(style) => {
-          setArchStyle(style);
-          setShowLandmarks(true);
-          const meta = getArchStyleMeta(style);
-          showToast(`已切换建筑风格：${meta.code}. ${meta.name}`);
-        }}
-        onSelectArchLighting={(lighting) => {
-          setArchLighting(lighting);
-          const labelMap: Record<ArchLightingId, string> = {
-            auto: '自动（随昼夜切换）',
-            dawn: '清晨',
-            day: '白天',
-            dusk: '黄昏',
-            night: '夜晚',
-          };
-          showToast(`建筑天光已设为：${labelMap[lighting]}`);
-        }}
-        onOpenLandmarkLab={() => setShowLandmarkLab(true)}
-        onToggleRainbowTrails={(next) => {
-          setRainbowTrailsEnabled(next);
-          showToast(next ? '已开启艺术拖尾效果 ✨' : '已关闭艺术拖尾效果');
-        }}
-        onSelectTrailSkin={(skin) => {
-          setTrailSkin(skin);
-          setRainbowTrailsEnabled(true);
-          setUser((u) => ({ ...u, trailSkin: skin }));
-          const meta = getTrailSkinMeta(skin);
-          showToast(`已切换拖尾皮肤：${meta.code}. ${meta.name} ✨`);
-        }}
-        onOpenTrailLab={() => setShowTrailLab(true)}
         onFlyToLandmark={(lm) => {
           setShowLandmarks(true);
           setPitch3d(true);
@@ -2837,6 +2743,114 @@ export function App() {
         }}
         onOpenProfile={() => setShowProfileModal(true)}
         onToast={showToast}
+      />
+
+      <WardrobeModal
+        open={showWardrobeModal}
+        shakeEnabled={shakeEnabled}
+        weatherFxEnabled={weatherFxEnabled}
+        geofenceAlertsEnabled={geofenceAlertsEnabled}
+        autoDayNightMap={autoDayNightMap}
+        showLandmarks={showLandmarks}
+        archStyle={archStyle}
+        archLighting={archLighting}
+        rainbowTrailsEnabled={rainbowTrailsEnabled}
+        trailSkin={trailSkin}
+        trailEngineMode={trailEngineMode}
+        trailV3Scheme={trailV3Scheme}
+        motionSkinV4={motionSkinV4}
+        onClose={() => setShowWardrobeModal(false)}
+        onToggleShake={async (next) => {
+          if (next) {
+            const ok = await requestShakePermission();
+            if (!ok) {
+              showToast('当前设备/浏览器不支持或拒绝了摇一摇传感器权限');
+            }
+          }
+          setShakeEnabled(next);
+          showToast(next ? '已开启摇一摇感应 📱' : '已关闭摇一摇感应');
+        }}
+        onSimulateShake={() => {
+          setShowWardrobeModal(false);
+          handleShakeAction();
+        }}
+        onToggleWeatherFx={(next) => {
+          setWeatherFxEnabled(next);
+          showToast(next ? '已开启天气动态氛围特效 🌧️' : '已关闭天气动态氛围特效');
+        }}
+        onToggleGeofenceAlerts={(next) => {
+          setGeofenceAlertsEnabled(next);
+          showToast(next ? '已开启安全到达 / 靠近提醒 🔔' : '已关闭电子围栏提醒');
+        }}
+        onToggleAutoDayNightMap={(next) => {
+          setAutoDayNightMap(next);
+          showToast(next ? '已开启昼夜自动切地图 🌇' : '已关闭昼夜自动切地图');
+        }}
+        onToggleShowLandmarks={(next) => {
+          setShowLandmarks(next);
+          showToast(next ? '已显示 3D 建筑地标与高校建筑 🏛️' : '已隐藏地标建筑');
+        }}
+        onSelectArchStyle={(style) => {
+          setArchStyle(style);
+          setShowLandmarks(true);
+          const meta = getArchStyleMeta(style);
+          showToast(`已切换建筑风格：${meta.code}. ${meta.name}`);
+        }}
+        onSelectArchLighting={(lighting) => {
+          setArchLighting(lighting);
+          const labelMap: Record<ArchLightingId, string> = {
+            auto: '自动（随昼夜切换）',
+            dawn: '清晨',
+            day: '白天',
+            dusk: '黄昏',
+            night: '夜晚',
+          };
+          showToast(`建筑天光已设为：${labelMap[lighting]}`);
+        }}
+        onOpenLandmarkLab={() => setShowLandmarkLab(true)}
+        onToggleRainbowTrails={(next) => {
+          setRainbowTrailsEnabled(next);
+          showToast(next ? '已开启艺术拖尾效果 ✨' : '已关闭艺术拖尾效果');
+        }}
+        onSelectTrailSkin={(skin) => {
+          setTrailSkin(skin);
+          setRainbowTrailsEnabled(true);
+          setUser((u) => ({ ...u, trailSkin: skin }));
+          const meta = getTrailSkinMeta(skin);
+          showToast(`已切换拖尾皮肤：${meta.code}. ${meta.name} ✨`);
+        }}
+        onToggleTrailEngineMode={(mode) => {
+          setTrailEngineMode(mode);
+          showToast(
+            mode === 'v4'
+              ? '已切换至 V4 离散个性化残影 ✨'
+              : mode === 'v3'
+                ? '已切回 V3.0 连续丝带（旧版对照）'
+                : '已切回 V2.0 薄膜拖尾（旧版对照）',
+          );
+        }}
+        onSelectTrailV3Scheme={(scheme) => {
+          setTrailV3Scheme(scheme);
+          setTrailEngineMode('v3');
+          setRainbowTrailsEnabled(true);
+          const meta = getTrailV3Asset(scheme);
+          showToast(`已切换 V3 拖尾：${meta.code}. ${meta.name}`);
+        }}
+        onSelectMotionSkinV4={(skin) => {
+          setMotionSkinV4(skin);
+          setTrailEngineMode('v4');
+          setRainbowTrailsEnabled(true);
+          const meta = getMotionSkinV4Meta(skin);
+          showToast(`已切换 V4 残影：${meta.previewGlyph} ${meta.name}`);
+        }}
+        onOpenTrailLab={() => setShowTrailLab(true)}
+        onOpenGallery={() => setShowGallery(true)}
+        onFlyToLandmark={(lm) => {
+          setShowLandmarks(true);
+          setPitch3d(true);
+          flyTo({ lat: lm.coord.lat + 0.0022, lng: lm.coord.lng }, 14.65, 54);
+          showToast(`已飞往「${lm.name}」${lm.kind === 'university' ? '🎓' : '🏛️'}`);
+        }}
       />
 
       <BumpModal
